@@ -7,6 +7,7 @@ import datetime
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -671,23 +672,44 @@ class Profile(Base):
             duet.Run(self.spec, self.cfg, "t").call("A", role, brief, [], schema)
         self.assertEqual([argv[-1] for argv in seen], ["read-profile", "write-profile"])
 
+    def test_seat_advisor_reaches_the_command(self):
+        """exec не наследует advisor приложения: без флага в команде он выключен, даже если включён в приложении."""
+        self.cfg["seats"]["A"].update(cmd_read=[sys.executable, str(MOCK), "--advisor", "{advisor}"],
+                                      advisor="minimax/MiniMax-M4")
+        seen, expand = [], duet.expand
+
+        def spy(argv, m):  # фиксирует команду после подстановки
+            seen.append(expand(argv, m))
+            return seen[-1]
+        duet.expand = spy
+        self.addCleanup(setattr, duet, "expand", expand)
+        self.steps(J(PA))
+        duet.Run(self.spec, self.cfg, "t").call("A", "second-independent.md", "вопрос", [], duet.SCHEMA_POSITION)
+        self.assertEqual(seen[0][2:4], ["--advisor", "minimax/MiniMax-M4"])
+
     def test_real_seat_templates_expand_every_placeholder(self):
         """Мок-место пользуется только {python} и {root}; настоящий конфиг — {model}, {cwd} и т. д.
         Первый живой прогон через CLI получил литерал «{model}» как текст промпта."""
         cfg = json.loads((HERE.parent / "seats.json").read_text(encoding="utf-8"))
-        mapping = {"cwd": "C:/wt", "prompt_file": "C:/p.md", "schema": "C:/s.json", "max_steps": "4",
-                   "timeout": "60s", "model": ["--model", "m"], "session": ["--session", "s"]}
         for name, seat in cfg["seats"].items():
+            mapping = {"cwd": "C:/wt", "prompt_file": "C:/p.md", "schema": "C:/s.json", "max_steps": "4",
+                       "timeout": "60s", "model": ["--model", "m"], "session": ["--session", "s"],
+                       "advisor": seat.get("advisor") or "off"}
             for key in ("cmd", "cmd_read", "cmd_write"):
+                for arg in seat.get(key) or []:
+                    for ph in re.findall(r"\{(\w+)\}", arg):  # неизвестный плейсхолдер expand молча выбрасывает
+                        self.assertIn(ph, {**mapping, "root": 0, "python": 0}, f"{name}.{key}: {arg}")
                 for arg in duet.expand(seat.get(key) or [], mapping):
                     self.assertNotIn("{", arg, f"{name}.{key}")
-        argv = duet.expand(cfg["seats"]["mcode"]["cmd_read"], dict(mapping, session=[]))
+        mcode = cfg["seats"]["mcode"]
+        argv = duet.expand(mcode["cmd_read"], dict(mapping, session=[], advisor=mcode["advisor"]))
         self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--cwd") + 1],
                           argv[argv.index("--max-steps") + 1], "--session" in argv), ("m", "C:/wt", "4", False))
+        self.assertEqual(argv[argv.index("--advisor") + 1], "minimax/MiniMax-M4")  # exec не наследует advisor приложения
 
-    def test_install_rule_reaches_every_writing_role_and_only_them(self):
-        """Правило установки общее для всех исполнителей: его подставляет дирижёр, а не текст роли.
-        В D-003 оно было в одной роли из трёх пишущих (F6)."""
+    def test_global_install_rule_reaches_every_writing_role_and_only_them(self):
+        """Правило про глобальную установку общее для всех исполнителей: его подставляет дирижёр,
+        а не текст роли. В D-003 оно было в одной роли из трёх пишущих (F6)."""
         self.cfg["seats"]["A"]["manual"] = True  # промпт записывается, место не вызывается
         for role in sorted(duet.WRITE_ROLES | {"second-independent.md", "second-review.md", "redteam.md"}):
             with self.subTest(role=role):
@@ -696,7 +718,7 @@ class Profile(Base):
                 with self.assertRaises(duet.AwaitManual):
                     run.call("A", role, "задание", [], schema)
                 prompt = (run.dir / "prompts" / f"001-A-{Path(role).stem}.md").read_text(encoding="utf-8")
-                self.assertEqual("skillspector scan" in prompt, role in duet.WRITE_ROLES)
+                self.assertEqual("Ничего не устанавливай глобально" in prompt, role in duet.WRITE_ROLES)
 
     def test_real_minimax_seat_is_sandboxed_on_every_role(self):
         """Настоящий конфиг: у места без режима «только чтение» изоляция включена, а M4 не тратит окно 5 часов."""
@@ -1088,6 +1110,16 @@ class Parsing(Base):
                 status, out, usage, _, _, _ = duet.parse_result(seat, self.proc(text))
                 self.assertEqual((status, out, usage["input"]), ("succeeded", "ок", 5))
 
+    def test_advisor_tokens_are_added_to_the_turn(self):
+        """mcode тарифицирует advisor отдельно от usage основной модели; без сложения расход хода занижен."""
+        res = {"status": "succeeded", "output": "ок",
+               "usage": {"inputTokens": 19733, "outputTokens": 144, "cacheReadTokens": 39104},
+               "advisor": {"calls": [{"modelId": "MiniMax-M4", "inputTokens": 8355, "outputTokens": 893},
+                                     {"modelId": "MiniMax-M4", "inputTokens": 8939, "outputTokens": 812}]}}
+        status, out, usage, _, _, _ = duet.parse_result({"usage_json": True}, self.proc(json.dumps(res)))
+        self.assertEqual((usage["input"], usage["output"], usage["cache"]), (19733 + 17294, 144 + 1705, 39104))
+        self.assertEqual((usage["advisor"]["model"], usage["advisor"]["calls"]), ("MiniMax-M4", 2))
+
     def test_output_without_result_is_unprocessable_and_keeps_text(self):
         """Вывод без итогового JSON — не «сбой места», а неразобранный ответ: текст сохраняется."""
         status, out, usage, model, sid, err = duet.parse_result({"usage_json": True}, self.proc("упало\n"))
@@ -1106,6 +1138,7 @@ class Report(Base):
         report = (run.dir / "report.md").read_text(encoding="utf-8")
         self.assertIn("2.4", report)
         self.assertIn("budget:calls", report)
+        self.assertIn("| A | GLM-5.4 |", report)  # модель места видна в отчёте без чтения журнала
 
 
 if __name__ == "__main__":

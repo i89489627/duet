@@ -58,9 +58,7 @@ BRANCH_PREFIX = "duet-run"
 # Общие ограничения исполнителя. Дирижёр подставляет их в каждую пишущую роль, чтобы
 # правило дошло до агента независимо от текста роли.
 WRITE_RULES = ("## Ограничения исполнителя\n"
-               "- Ничего не устанавливай глобально. Сторонний скилл или агент-пак ставится только после "
-               "`skillspector scan <dir> --no-llm` с вердиктом SAFE/LOW; для наступательных скиллов — "
-               "`skillspector baseline`.\n"
+               "- Ничего не устанавливай глобально: глобальная установка пакетов — не полномочие агента.\n"
                "- Проверки, дирижёр и роли — не твои: не меняй их.")
 # Оценка входа и выхода места, которое не отчитывается о расходе: токенов на символ.
 CHARS_PER_TOKEN = 0.35
@@ -341,7 +339,13 @@ def parse_result(seat, proc):
         out = obj.get("output")
         if not isinstance(out, str):  # с --output-schema CLI возвращает готовый объект, а не строку
             out = json.dumps(out, ensure_ascii=False) if out is not None else ""
-        return obj["status"], out, norm_usage(obj.get("usage") or {}), model, obj.get("sessionId"), err
+        usage = norm_usage(obj.get("usage") or {})
+        calls = (obj.get("advisor") or {}).get("calls") or []
+        if calls:  # advisor тарифицируется отдельно и в usage основной модели не входит
+            usage["input"] += sum(c.get("inputTokens") or 0 for c in calls)
+            usage["output"] += sum(c.get("outputTokens") or 0 for c in calls)
+            usage["advisor"] = {"model": calls[0].get("modelId"), "calls": len(calls)}
+        return obj["status"], out, usage, model, obj.get("sessionId"), err
     if seat.get("usage_json"):
         return "unprocessable", out, dict(ZERO), None, None, err[-600:] or out[-600:]
     status = "succeeded" if proc.returncode == 0 else "failed"
@@ -821,6 +825,7 @@ class Run:
                              or seat.get("max_steps_write" if write else "max_steps_read", seat.get("max_steps", 6))),
             "timeout": str(seat.get(f"timeout_{Path(role).stem}") or seat.get("timeout", "180s")),  # роли можно дать свой срок
             "model": ["--model", model] if model else [],
+            "advisor": seat.get("advisor") or "off",  # exec не наследует advisor приложения: только флагом
             "session": ["--session", self.sessions[seat_name]] if resume else [],
         })
         await_file = self.dir / "prompts" / f"{stem}.await.json"
@@ -926,8 +931,9 @@ class Run:
     def summary(self):
         per = {}
         for c in self.calls:  # все ходы обмена, включая взятые из кэша
-            d = per.setdefault(c["seat"], {"calls": 0, "input": 0, "output": 0, "cache": 0})
+            d = per.setdefault(c["seat"], {"calls": 0, "input": 0, "output": 0, "cache": 0, "models": set()})
             d["calls"] += 1
+            d["models"].add(c.get("model") or "—")
             for k in ("input", "output", "cache"):
                 d[k] += c["usage"][k]
         return {"run": self.id, "stop": self.stop_reason or "completed", "calls": len(self.calls),
@@ -939,9 +945,10 @@ def render_report(run, title, result):
     s = run.summary()
     lines = [f"# {title}", "", f"Запуск: `{run.id}` · останов: **{s['stop']}** · статус: {result.get('status')}", "",
              "Токены в таблице — за обмен целиком, включая ходы, взятые из кэша.", "",
-             "| Место | Вызовов | Вход | Кэш | Выход |", "| --- | ---: | ---: | ---: | ---: |"]
-    for seat, d in s["per_seat"].items():
-        lines.append(f"| {seat} | {d['calls']} | {d['input']} | {d['cache']} | {d['output']} |")
+             "| Место | Модель | Вызовов | Вход | Кэш | Выход |", "| --- | --- | ---: | ---: | ---: | ---: |"]
+    for seat, d in s["per_seat"].items():  # модель видна человеку без чтения журнала
+        lines.append(f"| {seat} | {', '.join(sorted(d['models']))} | {d['calls']} | {d['input']} | {d['cache']} | "
+                     f"{d['output']} |")
     lines += ["", f"Ходов: {s['calls']}, из кэша: {s['replayed']} · потрачено этим запуском: {run.spent()} токенов · "
                   f"время: {s['seconds']} с", ""]
     est = estimate_credits(run.cfg, run.calls)
@@ -1474,8 +1481,9 @@ def main(argv=None):
         result = finish(run, TITLES.get(a.cmd, a.cmd),
                         {"status": "conductor:error", "error": f"{type(e).__name__}: {e}"[:600]})
     cached = sum(1 for c in run.calls if c.get("replay"))
+    used = "; ".join(f"{seat} → {', '.join(sorted(d['models']))}" for seat, d in run.summary()["per_seat"].items())
     print(f"Запуск: {run.dir}\nОстанов: {result['stop']}\nХодов: {len(run.calls)} (из кэша: {cached}) · "
-          f"потрачено: {run.spent()} токенов\nСтатус: {result['status']}")
+          f"потрачено: {run.spent()} токенов" + (f"\nМодели: {used}" if used else "") + f"\nСтатус: {result['status']}")
     return 0 if result["status"] in OK else 2
 
 
