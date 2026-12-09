@@ -273,8 +273,13 @@ SECRET_RE = re.compile("|".join([
 
 
 def scrub(text):
-    """Маскирует похожие на секреты строки. Возвращает (чистый текст, число совпадений)."""
-    return SECRET_RE.subn("<masked>", text or "")
+    """Маскирует похожие на секреты строки. Возвращает (чистый текст, число совпадений).
+    Не строку превращает в JSON-строку: сбой маскирования не должен терять оплаченный ответ."""
+    if text is None:
+        text = ""
+    elif not isinstance(text, str):
+        text = json.dumps(text, ensure_ascii=False)
+    return SECRET_RE.subn("<masked>", text)
 
 
 def expand(argv, mapping):
@@ -323,8 +328,11 @@ def parse_result(seat, proc):
         except ValueError:
             obj = None
     if isinstance(obj, dict) and "status" in obj:
-        model = (obj.get("model") or {}).get("modelId")
-        return obj["status"], obj.get("output") or "", norm_usage(obj.get("usage") or {}), model, obj.get("sessionId"), err
+        model = (obj.get("model") or obj.get("requestedModel") or {}).get("modelId")
+        out = obj.get("output")
+        if not isinstance(out, str):  # с --output-schema CLI возвращает готовый объект, а не строку
+            out = json.dumps(out, ensure_ascii=False) if out is not None else ""
+        return obj["status"], out, norm_usage(obj.get("usage") or {}), model, obj.get("sessionId"), err
     if seat.get("usage_json"):
         return "failed", "", dict(ZERO), None, None, err or out[-600:]
     status = "succeeded" if proc.returncode == 0 else "failed"
@@ -800,18 +808,21 @@ class Run:
             self.stop_reason = self.stop_reason or f"seat:{status}"
             self.log(rec)
             return None
+        internal = False
         try:
             obj = extract_json(text)
             errs = validate(obj, schema)
-        except ValueError as e:
+        except ValueError as e:  # неверный формат ответа: лечится одной попыткой ремонта
             obj, errs = None, [str(e)]
+        except Exception as e:  # сбой самого дирижёра не должен терять оплаченный ответ: он уйдёт в кэш с ошибкой
+            obj, errs, internal = None, [f"ответ не обработан дирижёром: {type(e).__name__}: {e}"[:300]], True
         saved = {"sig": sig, "stamp": stamp, "run": self.id, "seat": seat_name, "role": role_id,
                  "model_cfg": model, "raw": text, "parsed": obj, "errors": errs,
                  "usage": usage, "model": mdl or model}
         if rec.get("usage_estimated"):
             saved["usage_estimated"] = True
         cache.write_text(dumps(saved), encoding="utf-8")
-        if errs and not repair:  # одна попытка ремонта, вторая не делается
+        if errs and not repair and not internal:  # одна попытка ремонта; баг дирижёра ремонтом места не лечится
             rec["repair_errors"] = errs[:8]
             self.log(rec)
             return self.call(seat_name, role, brief,

@@ -29,7 +29,8 @@ def main():
         "schemaVersion": 1, "type": "exec.result",
         "sessionId": step.get("sessionId", "mvs_mock"),
         "status": step.get("status", "succeeded"),
-        "output": step.get("output", ""),
+        # output — строка, как без схемы; output_obj — готовый объект, как возвращает mcode с --output-schema
+        "output": step["output_obj"] if "output_obj" in step else step.get("output", ""),
         "model": {"providerId": "mock", "modelId": step.get("model", "Mock-1")},
         "usage": step.get("usage", {"inputTokens": 100, "outputTokens": 20,
                                     "cacheReadTokens": 0, "totalTokens": 120}),

@@ -274,6 +274,30 @@ class Review(Base):
         self.assertIn("secrets_masked", run.flags)
         self.assertIn("secrets_masked", (run.dir / "report.md").read_text(encoding="utf-8"))
 
+    def test_structured_output_arriving_as_object_is_accepted(self):
+        """mcode с --output-schema возвращает в поле output готовый объект, а не строку.
+        Первый живой прогон M4 потерял оплаченный ответ именно на этом."""
+        self.steps({"output_obj": OK})
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=str(self.art), delta=None)
+        self.assertEqual((res["status"], len(run.calls)), ("approve", 1))
+        raw = json.loads((run.dir / "outputs" / "001-B-second-review.json").read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(raw["raw"]), OK)
+
+    def test_processing_error_keeps_the_paid_answer_in_cache(self):
+        """Краш обработки после оплаченного вызова не должен терять ответ: он уходит в кэш вместе с ошибкой."""
+        def broken(obj, schema, path="$"):
+            raise TypeError("баг обработки")
+        self.steps(J(OK))
+        old = duet.validate
+        duet.validate = broken
+        self.addCleanup(setattr, duet, "validate", old)
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=str(self.art), delta=None)
+        self.assertEqual((res["status"], len(run.calls)), ("seat:invalid", 1))  # и без второй оплаты за «ремонт»
+        saved = json.loads((run.dir / "outputs" / "001-B-second-review.json").read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(saved["raw"]), OK)
+        self.assertTrue(saved["errors"][0].startswith("ответ не обработан дирижёром"))
+        self.assertIn("usage", (run.dir / "ledger.jsonl").read_text(encoding="utf-8").splitlines()[0])
+
     def test_check_anchor_must_name_a_real_check(self):
         self.spec["checks"] = [{"id": "tests", "cmd": "exit 0", "expect_exit": 0}]
         out = {"verdict": "approve", "questions": [], "findings": [
