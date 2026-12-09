@@ -1,0 +1,30 @@
+{
+ "id": "D-003S",
+ "goal": "Дымовой прогон места mcode через дирижёр: Flash ревьюит README протокола.",
+ "requirements": [
+  "README не обещает того, чего код не делает",
+  "Новому читателю понятно, как запустить первый обмен"
+ ],
+ "constraints": [
+  "Коротко: не более пяти находок"
+ ],
+ "seats": {
+  "A": "zcode",
+  "B": "mcode"
+ },
+ "risk": "T1",
+ "budget": {
+  "max_calls": 2,
+  "max_tokens": 300000,
+  "max_seconds": 900
+ },
+ "checks": [
+  {
+   "id": "tests",
+   "cmd": "python -X utf8 -m unittest discover -s tools/duet/tests -t .",
+   "expect_exit": 0,
+   "timeout": 300
+  }
+ ],
+ "review_root": "C:\\Users\\xxx\\Downloads\\Zai new project"
+}

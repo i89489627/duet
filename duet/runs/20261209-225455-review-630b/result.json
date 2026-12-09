@@ -1,0 +1,7 @@
+{
+ "author": "zcode",
+ "critic": "mcode",
+ "artifact": "README.md",
+ "status": "seat:limit_exceeded",
+ "stop": "seat:limit_exceeded"
+}
