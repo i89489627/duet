@@ -1118,9 +1118,15 @@ def exchange_second(run, question):
     result = {"status": "done", "agreed": agreed, "only_A": only_a, "only_B": only_b,
               "confidence": {A: pos[A].get("confidence"), B: pos[B].get("confidence")}}
     lines = [f"# Независимые мнения: {run.spec.get('goal', '')}", ""]
-    for name in (A, B):
-        lines += [f"## {name}", "", pos[name].get("position", ""), ""]
-    lines += ["## Совпало у обоих", ""] + [f"- {a['A'].get('text', '')}" for a in agreed]
+    for name in (A, B):  # позиция целиком: с опорными пунктами, доказательствами и рисками
+        lines += [f"## {name}", "", pos[name].get("position", ""), "",
+                  f"Уверенность: {pos[name].get('confidence')}", ""]
+        lines += [f"- {x.get('text', '')}  _({x.get('evidence', '')})_" for x in pos[name].get("key_points", [])]
+        if pos[name].get("risks"):
+            lines += ["", "Риски:"] + [f"- {r}" for r in pos[name]["risks"]]
+        lines.append("")
+    lines += ["## Совпало у обоих", ""] + [
+        f"- {a['A'].get('text', '')}  _(сходство {a['similarity']})_" for a in agreed]
     lines += ["", f"## Только {A}", ""] + [f"- {x.get('text', '')}  _({x.get('evidence', '')})_" for x in only_a]
     lines += ["", f"## Только {B}", ""] + [f"- {x.get('text', '')}  _({x.get('evidence', '')})_" for x in only_b]
     (run.dir / "compare.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

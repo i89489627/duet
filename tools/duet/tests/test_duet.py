@@ -119,6 +119,16 @@ class Second(Base):
         self.assertEqual(len((run.dir / "ledger.jsonl").read_text(encoding="utf-8").splitlines()), 2)
         self.assertTrue((run.dir / "compare.md").exists())
 
+    def test_compare_keeps_points_evidence_and_risks(self):
+        """Сводка для человека — не только позиция: опорные пункты с доказательствами и риски терялись."""
+        self.steps(J(dict(PA, risks=["если кэш префикса не сработает"])), J(PB))
+        run, res = self.run_exchange(duet.exchange_second, question="вопрос")
+        text = (run.dir / "compare.md").read_text(encoding="utf-8")
+        self.assertIn("- сначала измерить  _(e2)_", text)
+        self.assertIn("- если кэш префикса не сработает", text)
+        self.assertIn("Уверенность: 0.7", text)
+        self.assertIn("сходство", text)
+
     def test_budget_calls_cuts_second_seat(self):
         self.spec["budget"]["max_calls"] = 1
         self.steps(J(PA), J(PB))
