@@ -445,6 +445,7 @@ class Handoff(Base):
 class Worktree(Base):
     def test_isolated_seat_works_in_real_worktree_outside_owner_tree(self):
         repo = self.git_repo(at=self.tmp / "задача с пробелом" / "repo")  # как у владельца: пробел и кириллица
+        self.git_commit(repo, "branch", "duet")  # и рабочая ветка с именем «duet»
         duet.ROOT = repo
         self.cfg["seats"]["A"]["isolated"] = True
         self.spec["checks"] = [{"id": "c", "cmd": "exit 0", "expect_exit": 0}]
@@ -452,14 +453,25 @@ class Worktree(Base):
         run, res = self.run_exchange(duet.exchange_build, driver="A", brief="сделать", fix_cap=3, worktree=None)
         wt = Path(res["worktree"])
         self.assertEqual(res["status"], "done")
-        self.assertEqual((wt, res["branch"]), (repo.parent / "repo-wt" / "A" / run.id, f"duet/{run.id}/A"))
+        self.assertEqual((wt, res["branch"]), (repo.parent / "repo-wt" / "A" / run.id, f"duet-run/{run.id}/A"))
         self.assertTrue((wt / "work.txt").is_file())  # исполнитель работал в своём дереве
         self.assertFalse((repo / "work.txt").exists())  # дерево владельца не тронуто
         listed = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=str(repo), capture_output=True,
                                 text=True, encoding="utf-8").stdout
-        self.assertIn(f"branch refs/heads/duet/{run.id}/A\n", listed)
+        self.assertIn(f"branch refs/heads/duet-run/{run.id}/A\n", listed)
         again = duet.Run.open(run.dir, self.spec, self.cfg)  # resume: дерево этого запуска уже на месте
         self.assertEqual(again.worktree("A"), wt)
+
+    def test_branch_namespace_yields_to_a_branch_with_that_name(self):
+        repo = self.git_repo(at=self.tmp / "root")
+        for name in ("duet", "duet-run"):  # рабочая ветка и ветка с именем самого префикса
+            self.git_commit(repo, "branch", name)
+        duet.ROOT = repo
+        self.cfg["seats"]["A"]["isolated"] = True
+        self.spec["checks"] = [{"id": "c", "cmd": "exit 0", "expect_exit": 0}]
+        self.steps({"output": J(HANDOFF), "touch": "work.txt"})
+        run, res = self.run_exchange(duet.exchange_build, driver="A", brief="сделать", fix_cap=3, worktree=None)
+        self.assertEqual((res["status"], res["branch"]), ("done", f"duet-run-{run.id}-A"))
 
     def test_isolated_critic_reads_committed_head_in_own_tree(self):
         repo = self.git_repo(at=self.tmp / "root")

@@ -52,6 +52,9 @@ MECHANIC_ROLES = {"score-options.md"}
 STRONG_ROLES = {"second-review.md", "redteam.md"}
 # Что исполнитель не вправе менять: дирижёр, правила и сами проверки.
 PROTECTED = ("tools/duet/", "duet/roles/", "duet/protocol/", "duet/specs/")
+# Пространство имён веток дирижёра. Не «duet»: в репозитории владельца так называется
+# рабочая ветка, а git не вкладывает ссылки под существующую ветку.
+BRANCH_PREFIX = "duet-run"
 # Оценка входа и выхода места, которое не отчитывается о расходе: токенов на символ.
 CHARS_PER_TOKEN = 0.35
 
@@ -607,7 +610,9 @@ class Run:
     def worktree(self, key):
         if key not in self.wt:
             path = ROOT.parent / f"{ROOT.name}-wt" / key / self.id
-            branch = f"duet/{self.id}/{key}"
+            branch = f"{BRANCH_PREFIX}/{self.id}/{key}"
+            if git_out("show-ref", "--verify", "--quiet", f"refs/heads/{BRANCH_PREFIX}", cwd=ROOT) is not None:
+                branch = f"{BRANCH_PREFIX}-{self.id}-{key}"  # ветка с именем префикса занята: имя плоское
             if not (path / ".git").exists():  # после resume дерево этого запуска уже на месте
                 r = subprocess.run(["git", "worktree", "add", "-b", branch, str(path), "HEAD"],
                                    cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace")
