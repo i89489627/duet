@@ -227,6 +227,30 @@ def jaccard(a, b):
     return len(A & B) / len(A | B) if A and B else 0.0
 
 
+# Служебные и связочные слова: они общие у любых двух текстов и о смысле не говорят.
+STOP = frozenset("""а без более бы в вам вами вдобавок вдруг ведь во вообще впрочем все всё всегда всюду где да даже
+для до других его её ее если и из или им к кажется как какой которая которого которые которых кто кроме куда ли
+лучше между менее меньше меня мне много может можно на над нам нами наш не него ней нет ни нибудь но ну о об
+однако он она они оно опять от перед по под при про раз разве с сам свое свои со так также такие такой там тем
+теперь то тогда тоже только том тот ты у уж уже хотя чей чем через что чтобы чуть эта эти это этого этой этом
+этот эту я есть был была были быть""".split())
+
+
+def stems(text):
+    """Значимые слова в виде основ: без служебных слов, окончание срезано до пяти знаков
+    («критик» и «критика» — одна основа)."""
+    return {w[:5] for w in re.findall(r"[а-яёa-z0-9]+", text.lower()) if len(w) >= 2 and w not in STOP}
+
+
+def alike(a, b):
+    """Лексическое сходство двух формулировок: доля общих основ в более короткой, и общих
+    основ не меньше двух. Жаккар по всем словам на длинных пунктах занижает: в обмене D-004
+    два ответа совпали по смыслу, а пар не нашлось ни одной."""
+    A, B = stems(a), stems(b)
+    shared = len(A & B)
+    return round(shared / min(len(A), len(B)), 2) if A and B and shared >= 2 else 0.0
+
+
 ABSOLUTE = re.compile(r"^([A-Za-z]:|[\\/])")
 ANCHOR_RE = re.compile(r"([\w./\\\-]+?):(\d+)")
 ANCHOR_IN_TEXT = re.compile(r"[\w./\-]+\.\w{1,6}:\d+")
@@ -1110,19 +1134,17 @@ def exchange_second(run, question):
             return finish(run, "Независимые мнения", {"status": run.stop_reason})
         pos[name] = out
     pa, pb = pos[A].get("key_points", []), pos[B].get("key_points", [])
-    used, agreed, only_a = set(), [], []
-    for x in pa:
-        best, bj = 0.0, None
-        for j, y in enumerate(pb):
-            if j not in used and (s := jaccard(x.get("text", ""), y.get("text", ""))) > best:
-                best, bj = s, j
-        if best >= 0.5 and bj is not None:
-            used.add(bj)
-            agreed.append({"A": x, "B": pb[bj], "similarity": round(best, 2)})
-        else:
-            only_a.append(x)
-    only_b = [y for j, y in enumerate(pb) if j not in used]
-    result = {"status": "done", "agreed": agreed, "only_A": only_a, "only_B": only_b,
+    # пары многие-ко-многим: пункты одной стороны бывают крупнее пунктов другой, а один
+    # пункт второй может отвечать трём. Сходство 0,4 и выше — близкие формулировки, ниже — кандидат.
+    pairs = sorted(({"A": x, "B": y, "similarity": alike(x.get("text", ""), y.get("text", ""))}
+                    for x in pa for y in pb if alike(x.get("text", ""), y.get("text", "")) >= 0.2),
+                   key=lambda p: -p["similarity"])
+    agreed = [p for p in pairs if p["similarity"] >= 0.4]
+    related = [p for p in pairs if p["similarity"] < 0.4]
+    with_a, with_b = {id(p["A"]) for p in pairs}, {id(p["B"]) for p in pairs}
+    only_a = [x for x in pa if id(x) not in with_a]
+    only_b = [y for y in pb if id(y) not in with_b]
+    result = {"status": "done", "agreed": agreed, "related": related, "only_A": only_a, "only_B": only_b,
               "confidence": {A: pos[A].get("confidence"), B: pos[B].get("confidence")}}
     lines = [f"# Независимые мнения: {run.spec.get('goal', '')}", ""]
     for name in (A, B):  # позиция целиком: с опорными пунктами, доказательствами и рисками
@@ -1132,10 +1154,21 @@ def exchange_second(run, question):
         if pos[name].get("risks"):
             lines += ["", "Риски:"] + [f"- {r}" for r in pos[name]["risks"]]
         lines.append("")
-    lines += ["## Совпало у обоих", ""] + [
-        f"- {a['A'].get('text', '')}  _(сходство {a['similarity']})_" for a in agreed]
-    lines += ["", f"## Только {A}", ""] + [f"- {x.get('text', '')}  _({x.get('evidence', '')})_" for x in only_a]
-    lines += ["", f"## Только {B}", ""] + [f"- {x.get('text', '')}  _({x.get('evidence', '')})_" for x in only_b]
+
+    def couple(p):  # пара печатается обеими формулировками: сравнивает человек
+        return (f"- **{A}:** {p['A'].get('text', '')}\n  **{B}:** {p['B'].get('text', '')}  "
+                f"_(сходство {p['similarity']})_")
+    lines += ["## Совпало у обоих", "", "Сходство не ниже 0,4 — формулировки близкие.", ""]
+    lines += [couple(p) for p in agreed] or ["_Близких формулировок не найдено._"]
+    lines += ["", "## Похоже, но сказано по-разному", "",
+              "Сходство 0,2–0,4 — кандидат на совпадение, проверяется глазами.", ""]
+    lines += [couple(p) for p in related] or ["_Похожих пунктов нет._"]
+    lines += ["", f"## Только {A}: пары не найдена", ""] + [
+        f"- {x.get('text', '')}  _({x.get('evidence', '')})_" for x in only_a]
+    lines += ["", f"## Только {B}: пары не найдена", ""] + [
+        f"- {x.get('text', '')}  _({x.get('evidence', '')})_" for x in only_b]
+    lines += ["", "Сравнение лексическое: общий смысл другими словами оно не видит. «Пары не найдена» значит "
+                  "«нет лексически похожего пункта», а не «другой агент не согласен».", ""]
     (run.dir / "compare.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return finish(run, "Независимые мнения", result)
 

@@ -130,6 +130,35 @@ class Second(Base):
         self.assertIn("Уверенность: 0.7", text)
         self.assertIn("сходство", text)
 
+    def test_paraphrased_agreement_is_found_and_paired_many_to_many(self):
+        """Первый настоящий обмен двух моделей (D-004): ответы совпали по смыслу, а Жаккар по полным
+        текстам не нашёл ни одной пары. Сверка идёт по доле общих основ и не требует один-к-одному."""
+        a = {"position": "p", "confidence": 0.6, "key_points": [
+            {"id": "1", "text": "Браузер есть только у ZCode, поэтому все шаги с браузером и рабочим столом "
+                                 "отдаются ZCode без калибровки.", "evidence": "e1"},
+            {"id": "2", "text": "Калибровку начинать с обзора маленького артефакта с подсаженными дефектами "
+                                 "известного числа.", "evidence": "e2"},
+            {"id": "3", "text": "M4 тратит только недельную квоту, размер которой не опубликован.", "evidence": "e5"}]}
+        b = {"position": "q", "confidence": 0.5, "key_points": [
+            {"id": "1", "text": "Асимметрия инструментов, а не моделей, задаёт расстановку: браузер есть только "
+                                 "у ZCode, а headless-запуски MiniMax компьютером не управляют. Шаги с браузером "
+                                 "отдаются ZCode.", "evidence": "e3"},
+            {"id": "2", "text": "Первый обмен для калибровки — обзор маленького артефакта с пятью подсаженными "
+                                 "дефектами известного типа.", "evidence": "e4"},
+            {"id": "3", "text": "Размер окон MiniMax не опубликован, поэтому остаток сверяет человек "
+                                 "в приложении.", "evidence": "e6"}]}
+        self.steps(J(a), J(b))
+        run, res = self.run_exchange(duet.exchange_second, question="вопрос")
+        self.assertEqual(sorted(p["A"]["id"] for p in res["agreed"]), ["1", "2"])  # сказано по-разному, смысл тот же
+        self.assertEqual([p["A"]["id"] for p in res["related"]], ["3"])  # кандидат: два общих понятия
+        self.assertTrue(all(p["similarity"] >= 0.4 for p in res["agreed"]))
+        self.assertTrue(all(0.2 <= p["similarity"] < 0.4 for p in res["related"]))
+        self.assertEqual((res["only_A"], res["only_B"]), ([], []))
+        text = (run.dir / "compare.md").read_text(encoding="utf-8")
+        self.assertIn("## Похоже, но сказано по-разному", text)
+        self.assertIn("не «другой агент не согласен»", text)
+        self.assertLess(duet.jaccard(a["key_points"][0]["text"], b["key_points"][0]["text"]), 0.5)  # прежняя мера
+
     def test_budget_calls_cuts_second_seat(self):
         self.spec["budget"]["max_calls"] = 1
         self.steps(J(PA), J(PB))
