@@ -1,5 +1,5 @@
 {
-  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в командах: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python}. cmd_read — роли без записи файлов, cmd_write — роли исполнителя. Лимит шагов можно задать роли отдельно: max_steps_<роль>. Ключ status дирижёр не читает.",
+  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в командах: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python}. cmd_read — роли без записи файлов, cmd_write — роли исполнителя. Лимит шагов можно задать роли отдельно: max_steps_<роль>. readonly_mode: false — у места нет режима «только чтение», тогда дирижёр даёт ему своё дерево на любую роль. window_5h_excludes / window_7d_excludes — модели, которые это окно подписки не тратят (M4 у MiniMax тратит только неделю). Ключ status дирижёр не читает.",
   "seats": {
     "zcode": {
       "status": "Ручное место (manual): headless zcode 0.18.4 отвечает «Select a model before sending a message», флага --model нет. Дирижёр записывает промпт и останавливается на awaiting_manual; ход выполняет сессия приложения ZCode, ответ принимается командой submit. Изоляция включена: для роли исполнителя дирижёр создаёт worktree и называет его в промпте, иначе исполнитель работал бы в дереве владельца. Шаблоны команд оставлены на случай, когда CLI позволит выбрать модель.",
@@ -16,8 +16,10 @@
       "models": {"reason": null, "mechanic": null}
     },
     "mcode": {
-      "status": "Разрешено владельцем 2026-12-09 поверх вердикта SkillSpector CRITICAL (правило SAFE/LOW — общее, исключение записано здесь). Разбор: 14 из 32 HIGH указывают в промпт классификатора прав самого харнесса, остальные проверенные — защитные формулировки и примеры; те же строки есть в app.asar установленного приложения MiniMax Code; харнесс ZCode тот же сканер оценивает как HIGH и «DO NOT INSTALL». Контракт проверен 2026-12-09 двумя дымовыми вызовами: логин приложения подхватывается, JSON совпадает, вход тривиального хода около 17 тыс. токенов. У mcode нет штатного режима «только чтение»: cmd_read ограничивает число шагов, а запрет записи держится на промпте роли.",
+      "status": "Разрешено владельцем 2026-12-09 поверх вердикта SkillSpector CRITICAL (правило SAFE/LOW — общее, исключение записано здесь). Разбор: 14 из 32 HIGH указывают в промпт классификатора прав самого харнесса, остальные проверенные — защитные формулировки и примеры; те же строки есть в app.asar установленного приложения MiniMax Code; харнесс ZCode тот же сканер оценивает как HIGH и «DO NOT INSTALL». Контракт проверен 2026-12-09 дымовыми вызовами и полным ревью D-003 силами M4 (10 находок, все якоря верны). У mcode нет штатного режима «только чтение» (permission: smart, full, off): поэтому readonly_mode выключен и каждая роль места работает в своём дереве дирижёра; запись в нём видна как флаг read_role_wrote, а дереву владельца не вредит.",
       "isolated": true,
+      "readonly_mode": false,
+      "window_5h_excludes": ["M4"],
       "cmd_read": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--advisor", "off", "--input", "-", "{model}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
       "cmd_write": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--advisor", "off", "--input", "-", "{model}", "{session}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
       "prompt_via_stdin": true,

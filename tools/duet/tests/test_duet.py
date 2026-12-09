@@ -2,7 +2,9 @@
 
 Запуск из корня репозитория:  python -m unittest discover -s tools/duet/tests -t .
 """
+import contextlib
 import datetime
+import io
 import json
 import os
 import shutil
@@ -139,6 +141,27 @@ class Second(Base):
         self.steps(J(PA), J(PB))
         run, res = self.run_exchange(duet.exchange_second, question="вопрос")
         self.assertEqual((len(run.calls), res["status"]), (0, "budget:window_5h"))
+
+    def test_window_budget_per_seat_and_weekly_only_models(self):
+        """Окна квот у подписок разные, а M4 тратит только неделю: расход одного места не закрывает
+        окно другого, и закрытое окно места не блокирует ход другого (D-003, F7)."""
+        def old_run(seat, model, tokens):
+            other = self.runs / f"old-{seat}-{tokens}"
+            other.mkdir()
+            (other / "ledger.jsonl").write_text(json.dumps(
+                {"n": 1, "seat": seat, "status": "succeeded", "t": time.time(), "seconds": 1, "model": model,
+                 "usage": {"input": tokens, "output": 10, "cache": 0}}) + "\n", encoding="utf-8")
+        self.cfg["seats"]["B"]["window_5h_excludes"] = ["M4"]
+        self.spec["budget"]["max_tokens_5h"] = {"A": 100000, "B": 60000}
+        old_run("A", "Mock-1", 50000)
+        old_run("B", "minimax/MiniMax-M4", 50000)
+        self.steps(J(PA), J(PB))
+        run, res = self.run_exchange(duet.exchange_second, question="вопрос")
+        self.assertEqual((len(run.calls), res["status"]), (2, "done"))  # расход A не в окне B; M4 окно B не тратит
+        self.spec["budget"]["max_tokens_5h"] = {"B": 20000}
+        self.steps(J(PA), J(PB))
+        run, res = self.run_exchange(duet.exchange_second, question="вопрос")
+        self.assertEqual((len(run.calls), res["status"]), (1, "budget:window_5h:B"))  # ход A прошёл, ход B не начат
 
     def test_invalid_output_repaired_once(self):
         self.steps("это не json", J(PA), J(PB))
@@ -323,9 +346,53 @@ class Review(Base):
         prompt = (run.dir / "prompts" / "001-B-second-review.md").read_text(encoding="utf-8")
         self.assertIn("- duet/README.md", prompt)
         self.assertEqual(res["artifact"], "artifact_files: 1 шт.")
+        self.assertIn("# Кросс-ревью: artifact_files: 1 шт.", (run.dir / "review.md").read_text(encoding="utf-8"))
         with self.assertRaises(SystemExit):  # без --artifact и без списка ревью нечего смотреть
             self.spec["artifact_files"] = []
             self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=None, delta=None)
+
+    def test_check_anchor_tolerates_explanation(self):
+        """M4 в D-003 писал «check:tests — не покрывает граничный случай»: проверка названа верно,
+        находка не должна становиться голословной из-за пояснения после идентификатора (F2)."""
+        self.spec["checks"] = [{"id": "tests", "cmd": "exit 0", "expect_exit": 0}]
+        out = {"verdict": "request_changes", "questions": [], "findings": [
+            {"severity": "S2", "anchor": "check:tests — не покрывает граничный случай", "claim": "a", "fix": "f"},
+            {"severity": "S1", "anchor": "check:nosuch — та же формулировка", "claim": "b", "fix": "f"}]}
+        self.steps(J(out))
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=str(self.art), delta=None)
+        self.assertEqual((res["status"], res["blocking"], res["unverified"]), ("rework", ["F1"], ["F2"]))
+
+    def test_twin_finding_keeps_the_anchored_variant(self):
+        """Два прохода T3 нашли одно и то же: остаётся вариант с верным якорем, а не первый попавшийся (F9)."""
+        self.spec["risk"] = "T3"
+        bad = {"severity": "S1", "anchor": "no-such-file.txt:5", "claim": "одна и та же проблема", "fix": "?"}
+        good = {"severity": "S3", "anchor": "artifact.md:2", "claim": "одна и та же проблема", "fix": "исправить"}
+        for first, second in ((bad, good), (good, bad)):
+            self.steps(J({"verdict": "request_changes", "findings": [first], "questions": []}),
+                       J({"verdict": "request_changes", "findings": [second], "questions": []}))
+            run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=str(self.art), delta=None)
+            kept = res["findings_detail"]
+            self.assertEqual((res["findings"], res["blocking"], res["unverified"]), (1, [], []))
+            self.assertEqual((kept[0]["severity"], kept[0]["fix"]), ("S3", "исправить"))
+
+    def test_prompt_carries_only_stable_check_fields(self):
+        """Время выполнения проверок в промпте менялось бы от запуска к запуску, и ответ прошлого
+        запуска не подходил бы к новому (F4)."""
+        self.spec["checks"] = [{"id": "tests", "cmd": "echo out", "expect_regex": "out"}]
+        self.steps(J(OK))
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=str(self.art), delta=None)
+        prompt = (run.dir / "prompts" / "001-B-second-review.md").read_text(encoding="utf-8")
+        self.assertIn('"id": "tests"', prompt)
+        self.assertNotIn('"seconds"', prompt)
+        self.assertIn("seconds", json.loads((run.dir / "checks.json").read_text(encoding="utf-8"))[0])  # в отчёте оно есть
+
+    def test_output_of_a_cut_seat_is_kept(self):
+        """Ход, оборванный по лимиту шагов, оставлял после себя только статус (дымовой прогон Flash, D-003, F5)."""
+        self.steps({"status": "limit_exceeded", "output": '{"verdict": "req'})
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=str(self.art), delta=None)
+        self.assertEqual(res["status"], "seat:limit_exceeded")
+        kept = run.dir / "outputs" / "001-B-second-review.limit_exceeded.txt"
+        self.assertEqual(kept.read_text(encoding="utf-8").strip(), '{"verdict": "req')
 
 
 class Brainstorm(Base):
@@ -441,6 +508,13 @@ class Build(Base):
                                      worktree=str(repo), fix_from=str(prev))
         self.assertIn("F1 (S1, a.md:1)", (run.dir / "prompts" / "001-A-driver-build.md").read_text(encoding="utf-8"))
 
+    def test_tampering_outranks_red_checks(self):
+        """Красные проверки чинит исполнитель; правку самих проверок должен видеть человек,
+        поэтому она важнее в статусе (D-003, F8)."""
+        red = [{"id": "tests", "ok": False}]
+        self.assertEqual(duet.verdict(red, ["tools/duet/duet.py"], ["tools/duet/duet.py"]), "checks_tampered")
+        self.assertEqual(duet.verdict(red, ["src/app.py"], []), "rework")
+
 
 class Handoff(Base):
     def test_done_needs_evidence_like_build(self):
@@ -511,9 +585,66 @@ class Worktree(Base):
         run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=None, delta=None)
         wt = repo.parent / "root-wt" / "B" / run.id
         self.assertEqual(res["status"], "approve")
-        self.assertIn(f"Дерево: `{wt}`", (run.dir / "prompts" / "001-B-second-review.md").read_text(encoding="utf-8"))
+        self.assertIn(f"Дерево под ревью: `{wt}`",  # критику названы оба каталога: его дерево и дерево под ревью
+                      (run.dir / "prompts" / "001-B-second-review.md").read_text(encoding="utf-8"))
         self.assertTrue((wt / "doc.md").is_file())
         self.assertFalse((wt / "draft.md").exists())  # критик видит зафиксированное, не черновик владельца
+
+    def test_critic_writing_in_reviewed_tree_escalates(self):
+        """Критик только читает. Если он оставил файлы в дереве под ревью, ревью уходит человеку (D-003)."""
+        repo = self.git_repo(at=self.tmp / "root")
+        duet.ROOT = repo
+        self.spec.pop("review_root")
+        self.spec["artifact_files"] = ["doc.md"]
+        (repo / "doc.md").write_text("строка 1\n", encoding="utf-8")
+        self.git_commit(repo, "add", ".")
+        self.git_commit(repo, "commit", "-q", "-m", "doc")
+        self.cfg["seats"]["B"]["isolated"] = True
+        self.steps({"output": J(OK), "touch": "заметка.md"})
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=None, delta=None)
+        self.assertEqual((res["status"], res["critic_wrote"], res["reason"]), ("escalate", ["заметка.md"],
+                                                                             "критик менял дерево под ревью"))
+        self.assertIn("read_role_wrote", run.flags)
+        self.assertIn("critic_wrote", (run.dir / "report.md").read_text(encoding="utf-8"))
+
+    def test_critic_with_review_root_still_gets_own_tree(self):
+        """С --root критик читает дерево исполнителя, но сам работает в своём дереве: в первом живом
+        прогоне D-003 его рабочим каталогом было дерево владельца (F1)."""
+        repo = self.git_repo(at=self.tmp / "root")
+        duet.ROOT = repo
+        self.spec["review_root"] = str(repo)  # дерево исполнителя с незакоммиченной работой
+        self.spec["artifact_files"] = ["doc.md"]
+        (repo / "doc.md").write_text("строка 1\n", encoding="utf-8")
+        self.git_commit(repo, "add", ".")
+        self.git_commit(repo, "commit", "-q", "-m", "doc")
+        (repo / "draft.md").write_text("незакоммиченное\n", encoding="utf-8")
+        self.cfg["seats"]["B"]["isolated"] = True
+        self.steps({"output": J(OK), "touch": "черновик.md"})
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=None, delta=None)
+        wt = repo.parent / "root-wt" / "B" / run.id
+        self.assertEqual((res["status"], res["critic_wrote"]), ("approve", []))  # незакоммиченное было до критика
+        self.assertTrue((wt / "черновик.md").is_file())  # критик работал в своём дереве
+        self.assertFalse((repo / "черновик.md").exists())  # а в дереве исполнителя ничего не появилось
+        prompt = (run.dir / "prompts" / "001-B-second-review.md").read_text(encoding="utf-8")
+        self.assertIn(f"Твоё рабочее дерево: `{wt}`. Дерево под ревью, только для чтения: `{repo}`.", prompt)
+        self.steps({"output": J(OK), "touch": str(repo / "от-критика.md")})
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=None, delta=None)
+        self.assertEqual((res["status"], res["critic_wrote"]), ("escalate", ["от-критика.md"]))  # писал в чужое дерево
+
+    def test_seat_without_readonly_mode_never_works_in_owner_tree(self):
+        """У mcode нет режима «только чтение»: его читающая роль тоже получает своё дерево,
+        иначе она работала бы прямо в дереве владельца."""
+        repo = self.git_repo(at=self.tmp / "root")
+        duet.ROOT = repo
+        self.cfg["seats"]["B"].update(isolated=True, readonly_mode=False)
+        self.steps(J(PA), {"output": J(PB), "touch": "черновик.md"})
+        run, res = self.run_exchange(duet.exchange_second, question="вопрос")
+        wt = repo.parent / "root-wt" / "B" / run.id
+        self.assertEqual(res["status"], "done")
+        self.assertTrue((wt / "черновик.md").is_file())
+        self.assertFalse((repo / "черновик.md").exists())
+        self.assertEqual(run.calls[1]["stray_files"], ["черновик.md"])  # запись замечена и названа в журнале
+        self.assertIn("read_role_wrote", run.flags)
 
 
 class Profile(Base):
@@ -543,6 +674,30 @@ class Profile(Base):
         argv = duet.expand(cfg["seats"]["mcode"]["cmd_read"], dict(mapping, session=[]))
         self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--cwd") + 1],
                           argv[argv.index("--max-steps") + 1], "--session" in argv), ("m", "C:/wt", "4", False))
+
+    def test_install_rule_reaches_every_writing_role_and_only_them(self):
+        """Правило установки общее для всех исполнителей: его подставляет дирижёр, а не текст роли.
+        В D-003 оно было в одной роли из трёх пишущих (F6)."""
+        self.cfg["seats"]["A"]["manual"] = True  # промпт записывается, место не вызывается
+        for role in sorted(duet.WRITE_ROLES | {"second-independent.md", "second-review.md", "redteam.md"}):
+            with self.subTest(role=role):
+                run = duet.Run(self.spec, self.cfg, "t")
+                schema = duet.SCHEMA_HANDOFF if role in duet.WRITE_ROLES else duet.SCHEMA_POSITION
+                with self.assertRaises(duet.AwaitManual):
+                    run.call("A", role, "задание", [], schema)
+                prompt = (run.dir / "prompts" / f"001-A-{Path(role).stem}.md").read_text(encoding="utf-8")
+                self.assertEqual("skillspector scan" in prompt, role in duet.WRITE_ROLES)
+
+    def test_real_minimax_seat_is_sandboxed_on_every_role(self):
+        """Настоящий конфиг: у места без режима «только чтение» изоляция включена, а M4 не тратит окно 5 часов."""
+        mcode = json.loads((HERE.parent / "seats.json").read_text(encoding="utf-8"))["seats"]["mcode"]
+        self.assertIs(mcode["readonly_mode"], False)
+        self.assertTrue(mcode["isolated"])
+        self.assertIn("M4", mcode["window_5h_excludes"])
+        seat = {"models": {"reason": "minimax/MiniMax-M3.1-Flash", "strong": "minimax/MiniMax-M4"}, "strong_when": "offpeak",
+                "offpeak": mcode["offpeak"], "tz": mcode["tz"]}
+        self.assertEqual(duet.pick_model(seat, "second-review.md", Promos.at(5, 23, 30)), "minimax/MiniMax-M4")
+        self.assertEqual(duet.pick_model(seat, "second-review.md", Promos.at(5, 12)), "minimax/MiniMax-M3.1-Flash")
 
 
 class Cache(Base):
@@ -593,6 +748,25 @@ class Cache(Base):
         run2, res2 = self.run_exchange(duet.exchange_build, **kw)
         self.assertEqual((res1["status"], res2["status"], self.idx(), run2.replayed()), ("done", "done", "2", 0))
 
+    def test_review_rerun_replays_critic_despite_check_output(self):
+        """Вывод проверок в промпте ревью менялся бы от запуска к запуску (время, счётчик),
+        и ход критика оплачивался бы заново, хотя README обещал перенос (D-003, F4)."""
+        repo = self.root_repo()
+        counter, script = self.tmp / "counter.txt", self.tmp / "count.py"  # счётчик вне репозитория: не в отпечатке
+        script.write_text("import pathlib, sys\np = pathlib.Path(sys.argv[1])\nn = int(p.read_text()) if p.exists() else 0\n"
+                          "p.write_text(str(n + 1))\nprint('запусков:', n + 1)\n", encoding="utf-8")
+        self.spec["checks"] = [{"id": "c", "cmd": f'"{sys.executable}" "{script}" "{counter}"', "expect_exit": 0}]
+        self.spec["artifact_files"] = ["doc.md"]
+        (repo / "doc.md").write_text("строка\n", encoding="utf-8")
+        self.git_commit(repo, "add", ".")
+        self.git_commit(repo, "commit", "-q", "-m", "doc")
+        self.steps(J(OK), J(OK))
+        kw = dict(author="A", critic="B", artifact=None, delta=None)
+        run1, res1 = self.run_exchange(duet.exchange_review, **kw)
+        run2, res2 = self.run_exchange(duet.exchange_review, **kw)
+        self.assertEqual((res1["status"], res2["status"], self.idx()), ("approve", "approve", "1"))  # мок — один раз
+        self.assertEqual((run2.replayed(), counter.read_text()), (run1.spent(), "2"))
+
 
 class Promos(Base):
     """Тарифы: сильная модель места — только в окно скидки; кредиты считают промо и пик."""
@@ -635,6 +809,23 @@ class Promos(Base):
                                                                           tzinfo=datetime.timezone.utc).timestamp())]), 0.6)
         self.assertEqual(duet.estimate_credits(cfg, [dict(call, t=datetime.datetime(2026, 12, 26, 12,
                                                                           tzinfo=datetime.timezone.utc).timestamp())]), 2.4)
+
+    def test_model_is_chosen_once_per_run(self):
+        """Окно скидки может закрыться посреди запуска: модель места не меняется до его конца,
+        в том числе после resume (D-003, F3)."""
+        self.cfg["seats"]["B"].update(models={"reason": "flash", "strong": "m4"}, strong_when="offpeak",
+                                      offpeak="23:00-09:00", tz=8)
+        run = duet.Run(self.spec, self.cfg, "t")
+        run.started = self.at(5, 23, 30)  # запуск начался в окне скидки
+        (run.dir / "state.json").write_text(json.dumps({"argv": [], "started": run.started}), encoding="utf-8")
+        real = time.time
+        time.time = lambda: self.at(6, 12)  # а ход случается уже днём, когда сильная модель месту не положена
+        self.addCleanup(setattr, time, "time", real)
+        self.steps(J(OK))
+        res = duet.exchange_review(run, author="A", critic="B", artifact=str(self.art), delta=None)
+        self.assertEqual((res["status"], run.calls[0]["model_cfg"]), ("approve", "m4"))
+        again = duet.Run.open(run.dir, self.spec, self.cfg)
+        self.assertEqual(again.started, self.at(5, 23, 30))
 
 
 class ManualAndResume(Base):
@@ -804,6 +995,31 @@ class ManualAndResume(Base):
         self.assertTrue(again.dir.is_absolute())
         self.assertEqual(again.dir, run.dir.resolve())
 
+    def test_unparsed_output_is_kept_and_not_paid_twice(self):
+        """Место отработало, но его вывод не разобран (D-003, F5): раньше текст терялся,
+        а resume платил за тот же ход заново."""
+        self.cfg["seats"]["B"]["cmd"] = [sys.executable, "-c", "import sys; sys.stdin.read(); print('упало до ответа')"]
+        run = duet.Run(self.spec, self.cfg, "t")
+        with self.assertRaises(duet.AwaitManual) as raised:
+            duet.exchange_review(run, author="A", critic="B", artifact=str(self.art), delta=None)
+        unp = run.dir / "outputs" / "001-B-second-review.unparsed.txt"
+        self.assertEqual(unp.read_text(encoding="utf-8").strip(), "упало до ответа")
+        self.assertEqual(Path(raised.exception.prompt), unp)  # дирижёр показывает, что разбирать
+        led = duet.read_ledger(run.ledger)
+        self.assertEqual((len(led), led[0]["status"], led[0]["usage_estimated"]), (1, "unprocessable", True))
+        answer = self.tmp / "answer.json"
+        answer.write_text(J(OK), encoding="utf-8")
+        duet.submit(run.dir, 1, answer, 5000, 100)  # человек разобрал вывод и назвал реальный расход
+        again = duet.Run.open(run.dir, self.spec, self.cfg)
+        self.assertEqual(again.spent(), 5100)  # оценка вызова заменена ответом, а не сложена с ним
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            duet.main(["report", "--run", str(run.dir)])
+        self.assertEqual(json.loads(buf.getvalue())["tokens"], {"input": 5000, "output": 100, "cache": 0})
+        res = duet.exchange_review(again, author="A", critic="B", artifact=str(self.art), delta=None)
+        self.assertEqual((res["status"], len(again.calls), again.calls[0]["replay"]), ("approve", 1, True))
+        self.assertEqual([c["status"] for c in duet.read_ledger(run.ledger)], ["unprocessable", "manual", "replay"])
+
 
 class Rename(Base):
     def test_rename_into_protected_path_is_seen_from_both_sides(self):
@@ -832,6 +1048,26 @@ class Rename(Base):
         run_dir = next(self.runs.iterdir())
         res = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
         self.assertEqual((rc, res["status"]), (2, "conductor:error"))
+
+
+class Parsing(Base):
+    @staticmethod
+    def proc(text, code=0):
+        return subprocess.CompletedProcess([], code, text.encode("utf-8"), b"")
+
+    def test_result_json_is_found_whole_on_a_line_or_before_junk(self):
+        seat = {"usage_json": True}
+        body = '{"status":"succeeded","output":"ок","usage":{"inputTokens":5}}'
+        for text in (body, "предупреждение\n" + body, body + "\nхвост", json.dumps(json.loads(body), indent=1)):
+            with self.subTest(text=text):
+                status, out, usage, _, _, _ = duet.parse_result(seat, self.proc(text))
+                self.assertEqual((status, out, usage["input"]), ("succeeded", "ок", 5))
+
+    def test_output_without_result_is_unprocessable_and_keeps_text(self):
+        """Вывод без итогового JSON — не «сбой места», а неразобранный ответ: текст сохраняется."""
+        status, out, usage, model, sid, err = duet.parse_result({"usage_json": True}, self.proc("упало\n"))
+        self.assertEqual((status, out, usage, model, sid), ("unprocessable", "упало\n", dict(duet.ZERO), None, None))
+        self.assertEqual(duet.parse_result({}, self.proc("готово", 1))[:2], ("failed", "готово"))
 
 
 class Report(Base):
