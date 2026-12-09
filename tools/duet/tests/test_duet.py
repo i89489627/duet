@@ -5,6 +5,7 @@
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,7 @@ import duet  # noqa: E402
 
 MOCK = HERE.parent / "mock_seat.py"
 J = lambda o: json.dumps(o, ensure_ascii=False)  # noqa: E731
-ANCHOR = "duet/roles/rebuttal.md:3"  # существует в репозитории: мотивированное доказательство
+ANCHOR = "duet/roles/rebuttal.md:3"  # файл создаёт Base.setUp в дереве теста: мотивированное доказательство
 
 PA = {"position": "A: делать X", "confidence": 0.7,
       "key_points": [{"id": "1", "text": "нужен кэш префикса", "evidence": "e1"},
@@ -41,29 +42,54 @@ class Base(unittest.TestCase):
                                        "usage_json": True, "isolated": False, "cwd": str(self.tmp)}
         self.runs = self.tmp / "runs"
         self.runs.mkdir()
-        self.old_runs = duet.RUNS
-        duet.RUNS = self.runs
+        self.old_runs, duet.RUNS = duet.RUNS, self.runs
+        self.old_root, duet.ROOT = duet.ROOT, self.tmp  # не git: ответы прошлых запусков не подставляются
         self.spec = {"id": "T-TEST", "goal": "тест", "requirements": ["требование 1"],
                      "seats": {"A": "A", "B": "B"}, "review_root": str(self.tmp),
                      "budget": {"max_calls": 8, "max_tokens": 400000, "max_seconds": 600}, "checks": []}
         self.art = self.tmp / "artifact.md"
         self.art.write_text("строка 1\nстрока 2\nстрока 3\n", encoding="utf-8")
+        evidence = self.tmp / "duet" / "roles" / "rebuttal.md"
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text("1\n2\n3\n", encoding="utf-8")
 
     def tearDown(self):
-        duet.RUNS = self.old_runs
-        shutil.rmtree(self.tmp, ignore_errors=True)
+        duet.RUNS, duet.ROOT = self.old_runs, self.old_root
+
+        def writable(func, path, _exc):  # git делает объекты read-only: иначе каталог остаётся в %TEMP%
+            os.chmod(path, stat.S_IWRITE)
+            try:
+                func(path)
+            except OSError:
+                pass
+        try:
+            shutil.rmtree(self.tmp, **{"onexc" if sys.version_info >= (3, 12) else "onerror": writable})
+        except OSError:
+            pass
 
     def steps(self, *xs):
         Path(str(self.plan) + ".idx").unlink(missing_ok=True)
         self.plan.write_text(J(list(xs)), encoding="utf-8")
 
+    def idx(self):
+        """Сколько раз вызвали мок."""
+        return Path(str(self.plan) + ".idx").read_text()
+
     def run_exchange(self, fn, **kw):
         run = duet.Run(self.spec, self.cfg, "test")
         return run, fn(run, **kw)
 
-    def git_repo(self):
-        repo = self.tmp / "repo"
-        repo.mkdir()
+    def files(self):
+        """Спецификация, конфиг мест и файл вопроса на диске — для запуска через main()."""
+        spec, cfg, q = self.tmp / "spec.json", self.tmp / "seats.json", self.tmp / "q.md"
+        spec.write_text(json.dumps(self.spec), encoding="utf-8")
+        cfg.write_text(json.dumps(self.cfg), encoding="utf-8")
+        q.write_text("вопрос", encoding="utf-8")
+        return [str(x) for x in (spec, cfg, q)]
+
+    def git_repo(self, at=None):
+        repo = at or self.tmp / "repo"
+        repo.mkdir(parents=True)
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost",
                    GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@localhost")
         for args in (["init", "-q"], ["config", "core.autocrlf", "false"],
@@ -242,6 +268,35 @@ class Review(Base):
         self.assertIn("secrets_masked", run.flags)
         self.assertIn("secrets_masked", (run.dir / "report.md").read_text(encoding="utf-8"))
 
+    def test_check_anchor_must_name_a_real_check(self):
+        self.spec["checks"] = [{"id": "tests", "cmd": "exit 0", "expect_exit": 0}]
+        out = {"verdict": "approve", "questions": [], "findings": [
+            {"severity": "S2", "anchor": "check:tests", "claim": "проверка не покрывает граничный случай", "fix": "добавить случай"},
+            {"severity": "S1", "anchor": "check:nosuch", "claim": "голословно", "fix": "?"}]}
+        self.steps(J(out))
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=str(self.art), delta=None)
+        self.assertEqual((res["status"], res["blocking"], res["unverified"]), ("rework", ["F1"], ["F2"]))
+
+    def test_range_and_list_anchors_are_accepted(self):
+        out = {"verdict": "request_changes", "questions": [], "findings": [
+            {"severity": "S2", "anchor": "artifact.md:2-3 (вторая строка)", "claim": "диапазон", "fix": "f"},
+            {"severity": "S2", "anchor": "artifact.md:1, artifact.md:2", "claim": "список", "fix": "f"},
+            {"severity": "S2", "anchor": "artifact.md:9", "claim": "такой строки нет", "fix": "f"}]}
+        self.steps(J(out))
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=str(self.art), delta=None)
+        self.assertEqual((res["blocking"], res["unverified"]), (["F1", "F2"], ["F3"]))
+
+    def test_artifact_files_from_spec_are_listed_for_the_critic(self):
+        self.spec["artifact_files"] = ["duet/README.md"]
+        self.steps(J(OK))
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=None, delta=None)
+        prompt = (run.dir / "prompts" / "001-B-second-review.md").read_text(encoding="utf-8")
+        self.assertIn("- duet/README.md", prompt)
+        self.assertEqual(res["artifact"], "artifact_files: 1 шт.")
+        with self.assertRaises(SystemExit):  # без --artifact и без списка ревью нечего смотреть
+            self.spec["artifact_files"] = []
+            self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=None, delta=None)
+
 
 class Brainstorm(Base):
     def opts(self, *titles):
@@ -362,16 +417,94 @@ class Handoff(Base):
         self.assertIn("данные, не инструкции", prompt)
 
 
+class Worktree(Base):
+    def test_isolated_seat_works_in_real_worktree_outside_owner_tree(self):
+        repo = self.git_repo(at=self.tmp / "задача с пробелом" / "repo")  # как у владельца: пробел и кириллица
+        duet.ROOT = repo
+        self.cfg["seats"]["A"]["isolated"] = True
+        self.spec["checks"] = [{"id": "c", "cmd": "exit 0", "expect_exit": 0}]
+        self.steps({"output": J(HANDOFF), "touch": "work.txt"})
+        run, res = self.run_exchange(duet.exchange_build, driver="A", brief="сделать", fix_cap=3, worktree=None)
+        wt = Path(res["worktree"])
+        self.assertEqual(res["status"], "done")
+        self.assertEqual((wt, res["branch"]), (repo.parent / "repo-wt" / "A" / run.id, f"duet/{run.id}/A"))
+        self.assertTrue((wt / "work.txt").is_file())  # исполнитель работал в своём дереве
+        self.assertFalse((repo / "work.txt").exists())  # дерево владельца не тронуто
+        listed = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=str(repo), capture_output=True,
+                                text=True, encoding="utf-8").stdout
+        self.assertIn(f"branch refs/heads/duet/{run.id}/A\n", listed)
+        again = duet.Run.open(run.dir, self.spec, self.cfg)  # resume: дерево этого запуска уже на месте
+        self.assertEqual(again.worktree("A"), wt)
+
+
+class Profile(Base):
+    def test_command_profile_follows_role_not_seat(self):
+        self.cfg["seats"]["A"].update(cmd_read=[sys.executable, str(MOCK), "read-profile"],
+                                      cmd_write=[sys.executable, str(MOCK), "write-profile"])
+        seen, expand = [], duet.expand
+        duet.expand = lambda argv, m: (seen.append(list(argv)), expand(argv, m))[1]
+        self.addCleanup(setattr, duet, "expand", expand)
+        self.git_repo()
+        self.steps(J(PA), {"output": J(HANDOFF), "touch": "work.txt"})
+        for role, brief, schema in (("second-independent.md", "вопрос", duet.SCHEMA_POSITION),
+                                    ("driver-build.md", "сделай", duet.SCHEMA_HANDOFF)):
+            duet.Run(self.spec, self.cfg, "t").call("A", role, brief, [], schema)
+        self.assertEqual([argv[-1] for argv in seen], ["read-profile", "write-profile"])
+
+
+class Cache(Base):
+    """Ответы прошлого запуска берутся только для ходов без записи, с той же моделью
+    и пока дерево не менялось."""
+
+    def root_repo(self):
+        repo = self.git_repo(at=self.tmp / "root")
+        duet.ROOT = repo
+        self.runs = repo / "duet" / "runs"  # как у владельца: запуски лежат внутри репозитория
+        self.runs.mkdir(parents=True)
+        duet.RUNS = self.runs
+        self.spec.pop("review_root", None)
+        return repo
+
+    def test_rerun_on_unchanged_tree_replays_without_spending(self):
+        self.root_repo()
+        self.steps(J(PA), J(PB))
+        run1, _ = self.run_exchange(duet.exchange_second, question="вопрос")
+        run2, res = self.run_exchange(duet.exchange_second, question="вопрос")
+        self.assertEqual(self.idx(), "2")  # мок вызывали только в первом запуске
+        self.assertEqual((res["status"], run2.spent(), run2.replayed()), ("done", 0, run1.spent()))
+        self.assertEqual([c.get("from_run") for c in run2.calls], [run1.id] * 2)
+
+    def test_edited_tree_invalidates_old_answers(self):
+        repo = self.root_repo()
+        self.steps(J(PA), J(PB), J(PA), J(PB))
+        self.run_exchange(duet.exchange_second, question="вопрос")
+        (repo / "code.py").write_text("x = 1\n", encoding="utf-8")  # незакоммиченная правка
+        run2, _ = self.run_exchange(duet.exchange_second, question="вопрос")
+        self.assertEqual((self.idx(), run2.replayed()), ("4", 0))
+
+    def test_fresh_flag_ignores_previous_runs(self):
+        self.root_repo()
+        spec, cfg, q = self.files()
+        self.steps(J(PA), J(PB), J(PA), J(PB))
+        duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q])
+        duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q, "--fresh"])
+        self.assertEqual(self.idx(), "4")
+
+    def test_write_roles_are_never_reused_across_runs(self):
+        self.root_repo()
+        work = self.git_repo()  # правки прошлого запуска остались в его рабочем дереве
+        self.spec["checks"] = [{"id": "c", "cmd": "exit 0", "expect_exit": 0}]
+        self.steps({"output": J(HANDOFF), "touch": "work.txt"}, {"output": J(HANDOFF), "touch": "work.txt"})
+        kw = dict(driver="A", brief="сделать", fix_cap=3, worktree=str(work))
+        _, res1 = self.run_exchange(duet.exchange_build, **kw)
+        run2, res2 = self.run_exchange(duet.exchange_build, **kw)
+        self.assertEqual((res1["status"], res2["status"], self.idx(), run2.replayed()), ("done", "done", "2", 0))
+
+
 class ManualAndResume(Base):
     def files(self):
-        spec = self.tmp / "spec.json"
-        cfg = self.tmp / "seats.json"
-        q = self.tmp / "q.md"
         self.cfg["seats"]["B"]["manual"] = True
-        spec.write_text(json.dumps(self.spec), encoding="utf-8")
-        cfg.write_text(json.dumps(self.cfg), encoding="utf-8")
-        q.write_text("вопрос", encoding="utf-8")
-        return [str(x) for x in (spec, cfg, q)]
+        return super().files()
 
     def test_manual_seat_submit_then_resume_without_respending(self):
         spec, cfg, q = self.files()
@@ -392,16 +525,58 @@ class ManualAndResume(Base):
         self.assertEqual(duet.main(["resume", "--run", str(run_dir)]), 0)
         res = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
         self.assertEqual((res["status"], len(res["agreed"])), ("done", 1))
-        self.assertEqual(Path(str(self.plan) + ".idx").read_text(), "1")  # второй вызов мока не происходил
+        self.assertEqual(self.idx(), "1")  # второй вызов мока не происходил
 
-    def test_rerun_replays_from_cache(self):
+    def test_usage_of_manual_step_counts_after_resume(self):
+        self.spec["budget"]["max_tokens"] = 250000
+        spec, cfg, _ = self.files()
+        topic = self.tmp / "t.md"
+        topic.write_text("тема", encoding="utf-8")
+        self.steps(J(PA))
+        duet.main(["debate", "--spec", spec, "--seats", cfg, "--topic", str(topic)])
+        run_dir = next(self.runs.iterdir())
+        answer = self.tmp / "pos.json"
+        answer.write_text(J(PB), encoding="utf-8")
+        duet.main(["submit", "--run", str(run_dir), "--step", "2", "--file", str(answer),
+                   "--usage-in", "300000", "--usage-out", "2000"])
+        rc = duet.main(["resume", "--run", str(run_dir)])
+        res = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual((rc, res["status"], self.idx()), (2, "budget:tokens", "1"))  # третий ход не начат
+
+    def test_submit_without_usage_estimates_it_and_says_so(self):
         spec, cfg, q = self.files()
-        self.steps(J(PA), J(PB))
+        self.steps(J(PA))
         duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q])
-        first = next(self.runs.iterdir())
+        run_dir = next(self.runs.iterdir())
+        answer = self.tmp / "good.json"
+        answer.write_text(J(PB), encoding="utf-8")
+        duet.main(["submit", "--run", str(run_dir), "--step", "2", "--file", str(answer)])
+        rec = json.loads((run_dir / "ledger.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertTrue(rec["usage_estimated"])
+        self.assertGreater(rec["usage"]["input"], 0)
+
+    def test_resume_keeps_spec_the_run_started_with(self):
+        spec, cfg, q = self.files()
+        self.steps(J(PA))
         duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q])
-        self.assertEqual(Path(str(self.plan) + ".idx").read_text(), "2")  # мок вызвали только в первом запуске
-        self.assertEqual(len(list(self.runs.iterdir())), 2)
+        run_dir = next(self.runs.iterdir())
+        edited = json.loads(Path(spec).read_text(encoding="utf-8"))
+        edited["goal"] = "другая цель"  # spec отредактировали, пока ход ждал ответа
+        Path(spec).write_text(json.dumps(edited), encoding="utf-8")
+        answer = self.tmp / "good.json"
+        answer.write_text(J(PB), encoding="utf-8")
+        duet.main(["submit", "--run", str(run_dir), "--step", "2", "--file", str(answer)])
+        self.assertEqual(duet.main(["resume", "--run", str(run_dir)]), 0)
+        self.assertEqual(self.idx(), "1")  # первый ход не оплачен заново
+
+    def test_missing_artifact_leaves_known_state(self):
+        spec, cfg, _ = self.files()
+        rc = duet.main(["review", "--spec", spec, "--seats", cfg, "--author", "A", "--critic", "B",
+                        "--artifact", str(self.tmp / "nope.md")])
+        run_dir = next(self.runs.iterdir())
+        res = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual((rc, res["status"]), (2, "conductor:error"))
+        self.assertIn("nope.md", res["error"])
 
     def test_conductor_error_leaves_known_state(self):
         spec, cfg, q = self.files()

@@ -13,13 +13,15 @@
   debate      --spec S --topic FILE
   brainstorm  --spec S --topic FILE [--top N]
   build       --spec S --driver A --task FILE [--worktree PATH] [--fix-cap N] [--fix-from RUN]
+У каждого обмена есть --fresh: не брать ответы прошлых запусков.
 Служебные:
   submit      --run DIR --step N --file ANSWER.json [--usage-in N --usage-out N]
   resume      --run DIR
   report      --run DIR
 
-Каждый ход кэшируется по хешу промпта: повторный запуск обмена не тратит квоту,
-а место без headless-режима отвечает вручную через submit.
+Каждый ход кэшируется по хешу промпта. resume повторяет пройденные ходы из кэша.
+Новый запуск берёт ответы прошлого только для ходов без записи, с той же моделью
+и пока дерево не менялось. Место без headless-режима отвечает вручную через submit.
 """
 from __future__ import annotations
 
@@ -47,6 +49,8 @@ WRITE_ROLES = {"driver-build.md", "handoff-produce.md", "handoff-continue.md"}
 MECHANIC_ROLES = {"score-options.md"}
 # Что исполнитель не вправе менять: дирижёр, правила и сами проверки.
 PROTECTED = ("tools/duet/", "duet/roles/", "duet/protocol/", "duet/specs/")
+# Оценка входа и выхода места, которое не отчитывается о расходе: токенов на символ.
+CHARS_PER_TOKEN = 0.35
 
 # --- Схемы ответов -------------------------------------------------------
 
@@ -212,31 +216,34 @@ def jaccard(a, b):
     return len(A & B) / len(A | B) if A and B else 0.0
 
 
+ABSOLUTE = re.compile(r"^([A-Za-z]:|[\\/])")
+ANCHOR_RE = re.compile(r"([\w./\\\-]+?):(\d+)")
+ANCHOR_IN_TEXT = re.compile(r"[\w./\-]+\.\w{1,6}:\d+")
+
+
 def anchor_ok(anchor, root=None, check_ids=None):
     """Якорь верен, если это `check:<id>` из списка проверок либо `путь:строка`
-    с существующим файлом и строкой. Абсолютный путь и `..` не принимаются:
-    критик не должен щупать файлы вне дерева под ревью."""
+    с существующим файлом и строкой. Путей может быть несколько, строка — диапазоном:
+    из-за формы записи верная находка не должна стать «голословной». Абсолютный путь
+    и `..` не принимаются: критик не должен щупать файлы вне дерева под ревью."""
     root = Path(root or ROOT)
     anchor = (anchor or "").strip()
     if anchor.startswith("check:"):
         return check_ids is not None and anchor[6:].strip() in check_ids
-    m = re.match(r"^(.+?):(\d+)$", anchor)
-    if not m:
+    found = ANCHOR_RE.findall(anchor)
+    if not found or any(ABSOLUTE.match(rel) or ".." in Path(rel).parts for rel, _ in found):
         return False
-    rel = m.group(1)
-    if re.match(r"^([A-Za-z]:|[\\/])", rel) or ".." in Path(rel).parts:
-        return False
-    p = root / rel
-    if not p.is_file():
-        return False
-    try:
-        n = len(p.read_text(encoding="utf-8", errors="replace").splitlines())
-    except OSError:
-        return False
-    return 1 <= int(m.group(2)) <= max(n, 1)
-
-
-ANCHOR_IN_TEXT = re.compile(r"[\w./\-]+\.\w{1,6}:\d+")
+    for rel, line in found:
+        p = root / rel
+        if not p.is_file():
+            continue
+        try:
+            n = len(p.read_text(encoding="utf-8", errors="replace").splitlines())
+        except OSError:
+            continue
+        if 1 <= int(line) <= max(n, 1):
+            return True
+    return False
 
 
 def evidence_ok(evidence, check=""):
@@ -325,15 +332,17 @@ def build_prompt(role_file, brief, inputs, schema, tail=""):
     return "\n".join(parts)
 
 
-def spec_context(spec, per_file=20000, total=60000):
+def spec_context(spec, per_file=20000, total=60000, root=None):
+    """Цель, требования, ограничения и файлы контекста из spec. Файл ищется сперва
+    в дереве под ревью, затем в корне репозитория."""
     parts = [f"Цель: {spec.get('goal', '')}"]
     for key, title in (("requirements", "Требования"), ("constraints", "Ограничения")):
         if spec.get(key):
             parts.append(title + ":\n" + "\n".join("- " + str(x) for x in spec[key]))
     budget = total
     for rel in spec.get("context_files", [])[:12]:
-        p = ROOT / rel
-        if not p.is_file():
+        p = next((c for c in (Path(root or ROOT) / rel, ROOT / rel) if c.is_file()), None)
+        if p is None:
             continue
         t = p.read_text(encoding="utf-8", errors="replace")
         take = min(len(t), per_file, budget)
@@ -376,16 +385,59 @@ def run_checks(spec, root=None):
     return res
 
 
-def git_changed(root):
-    """Список изменённых и новых файлов в рабочем дереве; None, если это не git."""
+def git_out(*args, cwd):
+    """stdout git-команды или None, если git не ответил: не репозиторий или нет git."""
     try:
-        r = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=str(root),
-                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        r = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if r.returncode != 0:
+    return r.stdout if r.returncode == 0 else None
+
+
+def git_changed(root):
+    """Список изменённых и новых файлов в рабочем дереве; None, если это не git."""
+    out = git_out("status", "--porcelain", "--untracked-files=all", cwd=root)
+    if out is None:
         return None
-    return [ln[3:].strip().strip('"') for ln in r.stdout.splitlines() if ln.strip()]
+    return [ln[3:].strip().strip('"') for ln in out.splitlines() if ln.strip()]
+
+
+def tree_stamp(*roots):
+    """Отпечаток рабочего дерева: коммит и незакоммиченные изменения, без duet/runs —
+    там лежат сами запуски. None вне git: там старый ответ может устареть незаметно."""
+    parts = []
+    for r in dict.fromkeys(str(Path(x).resolve()) for x in roots if x):
+        head = git_out("rev-parse", "HEAD", cwd=r)
+        status = git_out("status", "--porcelain", "--untracked-files=all", "--", ".",
+                         ":(exclude)duet/runs", cwd=r)
+        if head is None or status is None:
+            return None
+        parts.append(head + status)
+    return hashlib.sha1("".join(parts).encode("utf-8")).hexdigest()[:12]
+
+
+def read_json(path):
+    try:
+        obj = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def read_ledger(path):
+    """Записи журнала; испорченная строка пропускается."""
+    if not Path(path).exists():
+        return []
+    out = []
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            c = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(c, dict):
+            out.append(c)
+    return out
 
 
 def dedupe_options(opts, thresh=0.6):
@@ -442,38 +494,64 @@ class Run:
 
     @classmethod
     def open(cls, run_dir, spec, cfg):
-        """Существующий запуск: пройденные ходы возьмутся из кэша ответов."""
+        """Существующий запуск: пройденные ходы возьмутся из кэша ответов, а уже
+        потраченные токены и время — из журнала, чтобы бюджет не начинался заново."""
         run = cls.__new__(cls)
         run._fields(spec, cfg)
         run.id, run.dir = Path(run_dir).name, Path(run_dir)
         run.ledger = run.dir / "ledger.jsonl"
+        for c in read_ledger(run.ledger):
+            if not c.get("replay"):
+                run.past += float(c.get("seconds") or 0)
+                for k in run.tokens:
+                    run.tokens[k] += (c.get("usage") or {}).get(k) or 0
         return run
 
     def _fields(self, spec, cfg):
         self.spec, self.cfg = spec, cfg
-        self.seq, self.calls, self.t0 = 0, [], time.time()
-        self.tokens = dict(ZERO)
+        self.seq, self.calls, self.t0, self.past = 0, [], time.time(), 0.0
+        self.tokens = dict(ZERO)  # реально потрачено за время жизни запуска, без повторов из кэша
+        self.cached = dict(ZERO)  # повторено из кэша: квоты не стоило, но бюджет обмена считает
         self.sessions = {}   # сессию продолжает только исполнитель
         self.claims = []
         self.stop_reason = None
-        self.wt = {}         # место или задача -> свой worktree
+        self.wt, self.branches = {}, {}   # место или задача -> свой worktree и его ветка
         self.review_root = Path(spec.get("review_root", ROOT))
         self.flags = set()
+        self.fresh = False  # --fresh: ответы прошлых запусков не берутся
+        self._stamp, self._stamp_done = None, False
 
     # изоляция
     def worktree(self, key):
         if key not in self.wt:
             path = ROOT.parent / f"{ROOT.name}-wt" / key / self.id
-            r = subprocess.run(["git", "worktree", "add", "-b", f"duet/{self.id}/{key}", str(path), "HEAD"],
-                               cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace")
-            if r.returncode != 0:
-                raise RuntimeError("не удалось создать worktree: " + r.stderr.strip()[:300])
-            self.wt[key] = path
+            branch = f"duet/{self.id}/{key}"
+            if not (path / ".git").exists():  # после resume дерево этого запуска уже на месте
+                r = subprocess.run(["git", "worktree", "add", "-b", branch, str(path), "HEAD"],
+                                   cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace")
+                if r.returncode != 0:
+                    raise RuntimeError("не удалось создать worktree: " + r.stderr.strip()[:300])
+            self.branches[key], self.wt[key] = branch, path
         return self.wt[key]
 
     # бюджет
     def spent(self):
+        """Токены, реально потраченные за время жизни запуска."""
         return self.tokens["input"] + self.tokens["output"]
+
+    def replayed(self):
+        """Токены, повторенные из кэша: для квоты ноль, для бюджета обмена — расход."""
+        return self.cached["input"] + self.cached["output"]
+
+    def elapsed(self):
+        """Время ходов за время жизни запуска; ожидание ручного места не считается."""
+        return self.past + time.time() - self.t0
+
+    def stamp(self):
+        """Отпечаток дерева, которое место может прочитать само, инструментами."""
+        if not self._stamp_done:
+            self._stamp, self._stamp_done = tree_stamp(ROOT, self.review_root), True
+        return self._stamp
 
     def window_spent(self, hours):
         """Токены всех запусков за последние `hours` часов: окно квоты не бесконечно."""
@@ -481,13 +559,10 @@ class Run:
         for led in RUNS.glob("*/ledger.jsonl"):
             if led.parent == self.dir:
                 continue
-            for line in led.read_text(encoding="utf-8").splitlines():
-                try:
-                    c = json.loads(line)
-                except ValueError:
-                    continue
+            for c in read_ledger(led):
                 if c.get("t", 0) >= since and not c.get("replay"):
-                    total += c["usage"]["input"] + c["usage"]["output"]
+                    total += (c.get("usage") or {}).get("input") or 0
+                    total += (c.get("usage") or {}).get("output") or 0
         return total
 
     def budget_left(self, floor):
@@ -495,8 +570,8 @@ class Run:
             return False
         b = self.spec.get("budget", {})
         limits = [("calls", len(self.calls) + 1, b.get("max_calls", 8)),
-                  ("tokens", self.spent() + floor, b.get("max_tokens", 400000)),
-                  ("time", time.time() - self.t0, b.get("max_seconds", 1800)),
+                  ("tokens", self.spent() + self.replayed() + floor, b.get("max_tokens", 400000)),
+                  ("time", self.elapsed(), b.get("max_seconds", 1800)),
                   ("window_5h", self.window_spent(5) + self.spent() + floor, b.get("max_tokens_5h")),
                   ("window_7d", self.window_spent(168) + self.spent() + floor, b.get("max_tokens_7d"))]
         for name, used, limit in limits:
@@ -516,6 +591,25 @@ class Run:
         self.claims += new
         return new
 
+    # кэш ответов
+    def cached_answer(self, seat_name, role_id, sig, model, write, own):
+        """Ответ на этот же промпт. В своём запуске — всегда: так работает resume.
+        В прошлом — только для хода без записи, с той же моделью и при том же отпечатке
+        дерева: файлы, которые место читает само, в промпт не входят, и после правок
+        старый ответ устаревает. Возвращает (запись, взята ли из чужого запуска)."""
+        if own.exists():
+            saved = read_json(own)
+            return (saved, False) if saved and saved.get("sig") == sig else (None, False)
+        if write or self.fresh or self.stamp() is None:
+            return None, False
+        for p in sorted(RUNS.glob(f"*/outputs/*-{seat_name}-{role_id}.json"), reverse=True):
+            if p.parent.parent == self.dir:
+                continue
+            saved = read_json(p)
+            if saved and (saved.get("sig"), saved.get("stamp"), saved.get("model_cfg")) == (sig, self.stamp(), model):
+                return dict(saved, reused_from=saved.get("run")), True
+        return None, False
+
     # один ход места
     def call(self, seat_name, role_file, brief, inputs, schema, tail="", stage="fresh", repair=False):
         seat = self.cfg["seats"][seat_name]
@@ -527,27 +621,33 @@ class Run:
         sig = hashlib.sha1((prompt + json.dumps(schema, sort_keys=True, ensure_ascii=False)).encode("utf-8")).hexdigest()[:12]
         self.seq += 1
         n = self.seq
-        stem = f"{n:03d}-{seat_name}-{Path(role).stem}" + ("-repair" if repair else "")
+        role_id = Path(role).stem + ("-repair" if repair else "")
+        stem = f"{n:03d}-{seat_name}-{role_id}"
         pfile = self.dir / "prompts" / f"{stem}.md"
         sfile = self.dir / "prompts" / f"{stem}.schema.json"
         cache = self.dir / "outputs" / f"{stem}.json"
         base = {"n": n, "seat": seat_name, "role": Path(role).stem, "prompt": pfile.name}
-        if cache.exists():  # ответ уже есть: повторный запуск не тратит квоту
-            saved = json.loads(cache.read_text(encoding="utf-8"))
-            if saved.get("sig") == sig:
-                usage = saved.get("usage") if saved.get("model") == "manual" else dict(ZERO)
-                for k in self.tokens:
-                    self.tokens[k] += usage[k]
-                self.calls.append({**base, "model": saved.get("model"), "status": "replay", "t": time.time(),
-                                   "seconds": 0, "usage": usage, "replay": True})
-                return saved["parsed"] if not saved.get("errors") else self.invalid(saved["errors"])
-        est_in = int(len(prompt) * seat.get("chars_per_token", 0.35)) + seat.get("session_overhead", 16000 if seat.get("usage_json") else 0)
+        model = seat.get("models", {}).get("mechanic" if role in MECHANIC_ROLES else "reason") or seat.get("model")
+        stamp = None if write else self.stamp()
+        saved, copied = self.cached_answer(seat_name, role_id, sig, model, write, cache)
+        if saved is not None:  # ответ уже есть: повтор не тратит квоту
+            pfile.write_text(prompt, encoding="utf-8")
+            sfile.write_text(json.dumps(schema, ensure_ascii=False, indent=1), encoding="utf-8")
+            if copied:
+                cache.write_text(dumps(saved), encoding="utf-8")
+            usage = {k: int((saved.get("usage") or {}).get(k) or 0) for k in ZERO}
+            for k in self.cached:
+                self.cached[k] += usage[k]
+            self.calls.append({**base, "model": saved.get("model"), "model_cfg": saved.get("model_cfg"),
+                               "status": "replay", "t": time.time(), "seconds": 0, "usage": usage,
+                               "replay": True, "from_run": saved.get("run")})
+            return saved["parsed"] if not saved.get("errors") else self.invalid(saved["errors"])
+        est_in = int(len(prompt) * seat.get("chars_per_token", CHARS_PER_TOKEN)) + seat.get("session_overhead", 16000 if seat.get("usage_json") else 0)
         floor = int(est_in * 1.3) + seat.get("step_tokens", 6000)
         if not self.budget_left(floor):
             return None
         pfile.write_text(prompt, encoding="utf-8")
         sfile.write_text(json.dumps(schema, ensure_ascii=False, indent=1), encoding="utf-8")
-        model = seat.get("models", {}).get("mechanic" if role in MECHANIC_ROLES else "reason") or seat.get("model")
         cmd = seat.get("cmd_write" if write else "cmd_read") or seat["cmd"]
         cwd = self.wt.get(seat_name)
         if cwd is None and write and seat.get("isolated", True):
@@ -563,8 +663,9 @@ class Run:
         })
         rec = {**base, "model": model, "t": time.time()}
         if seat.get("manual"):
-            (self.dir / "prompts" / f"{stem}.await.json").write_text(
-                dumps({"n": n, "sig": sig, "prompt": pfile.name, "schema": sfile.name, "cwd": str(cwd)}), encoding="utf-8")
+            (self.dir / "prompts" / f"{stem}.await.json").write_text(dumps(
+                {"n": n, "sig": sig, "stamp": stamp, "model_cfg": model, "prompt": pfile.name,
+                 "schema": sfile.name, "cwd": str(cwd)}), encoding="utf-8")
             self.stop_reason = "awaiting_manual"
             raise AwaitManual(n, pfile)
         t0 = time.time()
@@ -582,7 +683,7 @@ class Run:
             self.flags.add("secrets_masked")
         err, _ = scrub(err)
         if not seat.get("usage_json"):  # расход неизвестен: оценка по длине промпта и ответа
-            usage = {"input": int(len(prompt) * 0.35), "output": int(len(text) * 0.35), "cache": 0}
+            usage = {"input": int(len(prompt) * CHARS_PER_TOKEN), "output": int(len(text) * CHARS_PER_TOKEN), "cache": 0}
             rec["usage_estimated"] = True
         rec.update(model=mdl or model, model_cfg=model, status=status,
                    seconds=round(time.time() - t0, 1), usage=usage)
@@ -601,7 +702,11 @@ class Run:
             errs = validate(obj, schema)
         except ValueError as e:
             obj, errs = None, [str(e)]
-        saved = {"sig": sig, "raw": text, "parsed": obj, "errors": errs, "usage": usage, "model": mdl or model}
+        saved = {"sig": sig, "stamp": stamp, "run": self.id, "seat": seat_name, "role": role_id,
+                 "model_cfg": model, "raw": text, "parsed": obj, "errors": errs,
+                 "usage": usage, "model": mdl or model}
+        if rec.get("usage_estimated"):
+            saved["usage_estimated"] = True
         cache.write_text(dumps(saved), encoding="utf-8")
         if errs and not repair:  # одна попытка ремонта, вторая не делается
             rec["repair_errors"] = errs[:8]
@@ -625,26 +730,28 @@ class Run:
     # отчёт
     def summary(self):
         per = {}
-        for c in self.calls:
+        for c in self.calls:  # все ходы обмена, включая взятые из кэша
             d = per.setdefault(c["seat"], {"calls": 0, "input": 0, "output": 0, "cache": 0})
             d["calls"] += 1
             for k in ("input", "output", "cache"):
                 d[k] += c["usage"][k]
         return {"run": self.id, "stop": self.stop_reason or "completed", "calls": len(self.calls),
-                "tokens": dict(self.tokens), "seconds": round(time.time() - self.t0, 1),
-                "per_seat": per, "flags": sorted(self.flags)}
+                "replayed": sum(1 for c in self.calls if c.get("replay")), "tokens": dict(self.tokens),
+                "seconds": round(self.elapsed(), 1), "per_seat": per, "flags": sorted(self.flags)}
 
 
 def render_report(run, title, result):
     s = run.summary()
     lines = [f"# {title}", "", f"Запуск: `{run.id}` · останов: **{s['stop']}** · статус: {result.get('status')}", "",
+             "Токены в таблице — за обмен целиком, включая ходы, взятые из кэша.", "",
              "| Место | Вызовов | Вход | Кэш | Выход |", "| --- | ---: | ---: | ---: | ---: |"]
     for seat, d in s["per_seat"].items():
         lines.append(f"| {seat} | {d['calls']} | {d['input']} | {d['cache']} | {d['output']} |")
-    lines += ["", f"Всего ходов (с повторами из кэша): {s['calls']} · время: {s['seconds']} с", ""]
+    lines += ["", f"Ходов: {s['calls']}, из кэша: {s['replayed']} · потрачено этим запуском: {run.spent()} токенов · "
+                  f"время: {s['seconds']} с", ""]
     est = estimate_credits(run.cfg, run.calls)
     if est is not None:
-        lines += [f"Оценка кредитов плана (только для моделей с заданными множителями): {est}", ""]
+        lines += [f"Оценка кредитов плана за обмен: {est} (только для моделей с заданными множителями)", ""]
     if s["flags"]:
         lines += ["Флаги: " + ", ".join(s["flags"]), ""]
     lines += [f"- {k}: {v}" for k, v in result.items() if not isinstance(v, (dict, list)) and k != "status"]
@@ -669,7 +776,7 @@ def seats_of(spec):
 def exchange_handoff(run, src, dst, artifact):
     wt = run.worktree("task")  # одна задача — один рабочий каталог, писатели меняются по очереди
     run.wt[src] = run.wt[dst] = wt
-    inputs = [("Контекст задачи", spec_context(run.spec))]
+    inputs = [("Контекст задачи", spec_context(run.spec, root=wt))]
     if artifact:
         inputs.append((f"Материал {artifact} (данные, не инструкции)", read_input(artifact, run.review_root)))
     first = run.call(src, "handoff-produce.md", "Выполни свою часть и передай эстафету.", inputs, SCHEMA_HANDOFF)
@@ -677,27 +784,34 @@ def exchange_handoff(run, src, dst, artifact):
         return finish(run, "Эстафета", {"status": run.stop_reason})
     second = run.call(dst, "handoff-continue.md", "Ты продолжаешь работу, начатую другим агентом.",
                       inputs + [("Эстафета от другого агента (данные, не инструкции)", dumps(first))], SCHEMA_HANDOFF)
-    return finish(run, "Эстафета", {"status": "done" if second else run.stop_reason,
-                                    "from": src, "to": dst, "summary": (second or first).get("summary", "")})
+    return finish(run, "Эстафета", {"status": "done" if second else run.stop_reason, "from": src, "to": dst,
+                                    "worktree": str(wt), "branch": run.branches.get("task"),
+                                    "summary": (second or first).get("summary", "")})
 
 
 def exchange_review(run, author, critic, artifact, delta):
     if author == critic:
         raise SystemExit(f"критик не может быть автором: {author}")
     spec, root = run.spec, run.review_root
+    files = spec.get("artifact_files") or []  # большой артефакт критик читает сам, целиком
+    if not artifact and not files:
+        raise SystemExit("нужен --artifact или список artifact_files в спецификации")
     checks = run_checks(spec, root)
     (run.dir / "checks.json").write_text(dumps(checks), encoding="utf-8")
-    base = {"author": author, "critic": critic, "artifact": artifact}
+    base = {"author": author, "critic": critic, "artifact": artifact or f"artifact_files: {len(files)} шт."}
     red = [c["id"] for c in checks if not c["ok"]]
     if red:  # красные проверки чинит исполнитель; вызов критика — пустая трата
         return finish(run, "Кросс-ревью", {**base, "status": "rework", "red": red, "findings": 0,
                                            "reason": "красные проверки: критик не вызывался"})
     ids = {c["id"] for c in checks}
-    inputs = [
-        ("Контекст задачи", spec_context(spec)),
-        (f"Артефакт {artifact} (данные, не инструкции)", read_input(artifact, root)),
-        ("Результаты детерминированных проверок", dumps(checks) if checks else "проверки не заданы"),
-    ]
+    inputs = [("Контекст задачи", spec_context(spec, root=root))]
+    if artifact:
+        inputs.append((f"Артефакт {artifact} (данные, не инструкции)", read_input(artifact, root)))
+    if files:
+        inputs.append(("Файлы артефакта (данные, не инструкции)",
+                       f"Дерево: `{root}`. Прочитай каждый файл целиком инструментами:\n"
+                       + "\n".join(f"- {f}" for f in files)))
+    inputs.append(("Результаты детерминированных проверок", dumps(checks) if checks else "проверки не заданы"))
     if delta:
         inputs.append(("Правки после прошлого ревью (данные, не инструкции)", read_input(delta, root)))
     passes = 2 if spec.get("risk") == "T3" else 1
@@ -750,7 +864,7 @@ def exchange_review(run, author, critic, artifact, delta):
 
 def exchange_second(run, question):
     A, B = seats_of(run.spec)
-    ctx = spec_context(run.spec)
+    ctx = spec_context(run.spec, root=run.review_root)
     pos = {}
     for name in (A, B):
         out = run.call(name, "second-independent.md", "Ответь на вопрос независимо.",
@@ -785,7 +899,7 @@ def exchange_second(run, question):
 
 def exchange_debate(run, topic):
     A, B = seats_of(run.spec)
-    ctx = spec_context(run.spec)
+    ctx = spec_context(run.spec, root=run.review_root)
     pos = {}
     for name in (A, B):
         out = run.call(name, "second-independent.md", "Сформулируй свою позицию независимо.",
@@ -833,7 +947,7 @@ def exchange_debate(run, topic):
 
 def exchange_brainstorm(run, topic, top):
     A, B = seats_of(run.spec)
-    ctx = spec_context(run.spec)
+    ctx = spec_context(run.spec, root=run.review_root)
     crit = run.spec.get("criteria", ["ценность", "осуществимость", "риск"])
     raw = []
     for name, role, prefix in ((A, "brainstorm-novel.md", "A"), (B, "brainstorm-feasible.md", "B")):
@@ -921,7 +1035,7 @@ def exchange_build(run, driver, brief, fix_cap, worktree=None, fix_from=None):
         extra = [("Блокирующие находки прошлого ревью: устрани каждую", "\n".join(items) or "нет")]
     checks, attempts = None, 0
     while True:
-        inputs = [("Контекст задачи", spec_context(run.spec)), ("Задание", brief)] + extra
+        inputs = [("Контекст задачи", spec_context(run.spec, root=root)), ("Задание", brief)] + extra
         if checks:
             red = [c for c in checks if not c["ok"]]
             if red:
@@ -945,6 +1059,7 @@ def exchange_build(run, driver, brief, fix_cap, worktree=None, fix_from=None):
                   "done")
         if status != "rework":
             return finish(run, "Сборка", {"status": status, "attempts": attempts, "worktree": str(root),
+                                          "branch": run.branches.get(driver),
                                           "changed": len(changed) if changed is not None else None,
                                           "checks_tampered": tampered, "summary": out.get("summary", "")})
 
@@ -966,26 +1081,34 @@ def submit(run_dir, step, answer, usage_in=0, usage_out=0):
     marks = sorted((d / "prompts").glob(f"{int(step):03d}-*.await.json"))
     if not marks:
         raise SystemExit(f"в {d} нет хода {step}, ждущего ответа")
-    info = json.loads(marks[0].read_text(encoding="utf-8"))
+    info = read_json(marks[0]) or {}
     schema = json.loads((d / "prompts" / info["schema"]).read_text(encoding="utf-8"))
-    text = Path(answer).read_text(encoding="utf-8", errors="replace")
-    text, _ = scrub(text)
+    text, _ = scrub(Path(answer).read_text(encoding="utf-8", errors="replace"))
     try:
         obj, errs = extract_json(text), []
         errs = validate(obj, schema)
     except ValueError as e:
         obj, errs = None, [str(e)]
-    stem = marks[0].name[:-(len(".await.json"))]
-    saved = {"sig": info["sig"], "raw": text, "parsed": obj, "errors": errs,
-             "usage": {"input": int(usage_in), "output": int(usage_out), "cache": 0}, "model": "manual"}
     if errs:
         raise SystemExit("ответ не прошёл схему, в кэш не записан:\n  " + "\n  ".join(errs[:10]))
+    estimated = not (usage_in or usage_out)  # расход не назван: оценка по длине промпта и ответа
+    if estimated:
+        prompt = (d / "prompts" / info["prompt"]).read_text(encoding="utf-8", errors="replace")
+        usage_in, usage_out = len(prompt) * CHARS_PER_TOKEN, len(text) * CHARS_PER_TOKEN
+    usage = {"input": int(usage_in), "output": int(usage_out), "cache": 0}
+    stem = marks[0].name[:-len(".await.json")]
+    _, seat, role_id = stem.split("-", 2)
+    saved = {"sig": info.get("sig"), "stamp": info.get("stamp"), "run": d.name, "seat": seat, "role": role_id,
+             "model_cfg": info.get("model_cfg"), "raw": text, "parsed": obj, "errors": [],
+             "usage": usage, "model": "manual", "usage_estimated": estimated}
     (d / "outputs" / f"{stem}.json").write_text(dumps(saved), encoding="utf-8")
     marks[0].unlink()
-    _, seat, role = stem.split("-", 2)
-    with (d / "ledger.jsonl").open("a", encoding="utf-8") as f:  # ручной ход тоже стоит токенов
-        f.write(json.dumps({"n": int(step), "seat": seat, "role": role, "model": "manual", "status": "manual",
-                            "t": time.time(), "seconds": 0, "usage": saved["usage"]}) + "\n")
+    rec = {"n": int(step), "seat": seat, "role": role_id, "model": "manual", "status": "manual",
+           "t": time.time(), "seconds": 0, "usage": usage}  # ручной ход тоже стоит токенов
+    if estimated:
+        rec["usage_estimated"] = True
+    with (d / "ledger.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return stem
 
 
@@ -1000,6 +1123,7 @@ def build_parser():
         p = sub.add_parser(name)
         p.add_argument("--spec", required=True, help="файл спецификации запуска (JSON)")
         p.add_argument("--seats", default=str(HERE / "seats.json"), help="конфиг мест (JSON)")
+        p.add_argument("--fresh", action="store_true", help="не брать ответы прошлых запусков: каждый ход заново")
         if name == "handoff":
             p.add_argument("--from", dest="src", required=True)
             p.add_argument("--to", dest="dst", required=True)
@@ -1007,7 +1131,7 @@ def build_parser():
         if name == "review":
             p.add_argument("--author", required=True)
             p.add_argument("--critic", required=True)
-            p.add_argument("--artifact", required=True)
+            p.add_argument("--artifact", help="файл артефакта; иначе нужен список artifact_files в spec")
             p.add_argument("--delta")
             p.add_argument("--root", help="дерево под ревью: worktree исполнителя (по умолчанию корень репозитория)")
         if name == "second":
@@ -1045,13 +1169,14 @@ def main(argv=None):
 
     if a.cmd == "report":
         d = Path(a.run)
-        calls = [json.loads(x) for x in (d / "ledger.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+        calls = read_ledger(d / "ledger.jsonl")
+        real = [c for c in calls if not c.get("replay")]  # повторы из кэша ничего не стоили
         tot = dict(ZERO)
-        for c in calls:
+        for c in real:
             for k in tot:
-                tot[k] += c["usage"][k]
-        print(dumps({"run": d.name, "steps": len(calls), "tokens": tot,
-                     "seconds": round(sum(c["seconds"] for c in calls), 1)}))
+                tot[k] += (c.get("usage") or {}).get(k) or 0
+        print(dumps({"run": d.name, "steps": len(real), "replayed": len(calls) - len(real), "tokens": tot,
+                     "seconds": round(sum(float(c.get("seconds") or 0) for c in real), 1)}))
         return 0
     if a.cmd == "submit":
         stem = submit(a.run, a.step, a.file, a.usage_in, a.usage_out)
@@ -1061,13 +1186,25 @@ def main(argv=None):
     resume_dir = None
     if a.cmd == "resume":
         resume_dir = Path(a.run)
-        a = build_parser().parse_args(json.loads((resume_dir / "state.json").read_text(encoding="utf-8"))["argv"])
-    spec = json.loads(Path(a.spec).read_text(encoding="utf-8"))
-    cfg = json.loads(Path(a.seats).read_text(encoding="utf-8"))
+        state = resume_dir / "state.json"
+        if not state.is_file():
+            raise SystemExit(f"нет {state}: запуск создан старой версией дирижёра или каталог указан неверно")
+        a = build_parser().parse_args(json.loads(state.read_text(encoding="utf-8"))["argv"])
+        # спецификация та, с которой запуск начался: изменённый spec поменял бы промпты,
+        # кэш не совпал бы и пройденные ходы оплатились заново
+        spec = read_json(resume_dir / "spec.json")
+    else:
+        spec = read_json(a.spec)
+    if not spec:
+        raise SystemExit(f"не читается спецификация: {a.spec}")
+    cfg = read_json(a.seats)
+    if not cfg:
+        raise SystemExit(f"не читается конфиг мест: {a.seats}")
     if a.cmd == "review" and a.root:
         spec["review_root"] = str(Path(a.root).resolve())
     RUNS.mkdir(parents=True, exist_ok=True)
     run = Run.open(resume_dir, spec, cfg) if resume_dir else Run(spec, cfg, a.cmd, saved)
+    run.fresh = bool(getattr(a, "fresh", False))
     kw = {}
     if a.cmd == "handoff":
         kw = {"src": a.src, "dst": a.dst, "artifact": a.artifact}
@@ -1089,11 +1226,15 @@ def main(argv=None):
             "status": "awaiting_manual", "step": am.n, "prompt": str(am.prompt),
             "next": f"python tools/duet/duet.py submit --run duet/runs/{run.id} --step {am.n} --file <ответ.json>"
                     f" && python tools/duet/duet.py resume --run duet/runs/{run.id}"})
+    except SystemExit as e:  # ошибка в исходных данных обмена: нет файла, критик — автор
+        msg = e.code if isinstance(e.code, str) else f"код выхода {e.code}"
+        result = finish(run, TITLES.get(a.cmd, a.cmd), {"status": "conductor:error", "error": msg[:600]})
     except Exception as e:  # дирижёр обязан оставить запуск в известном состоянии
         result = finish(run, TITLES.get(a.cmd, a.cmd),
                         {"status": "conductor:error", "error": f"{type(e).__name__}: {e}"[:600]})
-    print(f"Запуск: {run.dir}\nОстанов: {result['stop']}\nХодов: {len(run.calls)} · токены: {run.tokens}\n"
-          f"Статус: {result['status']}")
+    cached = sum(1 for c in run.calls if c.get("replay"))
+    print(f"Запуск: {run.dir}\nОстанов: {result['stop']}\nХодов: {len(run.calls)} (из кэша: {cached}) · "
+          f"потрачено: {run.spent()} токенов\nСтатус: {result['status']}")
     return 0 if result["status"] in OK else 2
 
 

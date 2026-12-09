@@ -19,7 +19,7 @@
 git worktree add "../<репо>-wt/zcode/T-012" -b "T-012/zcode" master
 ```
 
-Дирижёр запускает место с `--cwd` его worktree и создаёт его сам для изолированного места (`isolated` в `seats.json`). Интеграцию в `master` делает только человек.
+Дирижёр запускает место с `--cwd` его worktree и создаёт его сам для изолированного места (`isolated` в `seats.json`): путь `../<репо>-wt/<место>/<id запуска>`, ветка `duet/<id запуска>/<место>`. После `resume` дерево переиспользуется. Удаляет дерево и ветку только человек, вместе с решением о мерже. Интеграцию в `master` делает только человек.
 
 ## Одинаковые инструменты
 
@@ -57,9 +57,13 @@ git worktree add "../<репо>-wt/zcode/T-012" -b "T-012/zcode" master
 
 ## Журнал и состояния
 
-- `duet/runs/<id>/ledger.jsonl` — строка на вызов: место, роль, модель, статус, токены, секунды.
+- `duet/runs/<id>/ledger.jsonl` — строка на вызов: место, роль, модель, статус, токены, секунды. Строка с `"replay": true` — ход взят из кэша и ничего не стоил.
 - `result.json` — итог обмена, `report.md` — бюджет и причина останова.
-- Терминальные состояния: `done`, `approve`, `resolved`, `rework`, `escalate`, `unverified`, `fix_cap`, `no_new_material`, `budget:*`, `seat:*`. Состояния «работает» вне живого процесса не существует.
+- Успех: `done`, `approve`, `resolved`.
+- Нужна работа: `rework`, `escalate` (с предложенными проверками), `fix_cap`, `no_changes`, `checks_tampered`.
+- Не подтверждено: `unverified` (нет проверок или нет git), `escalate_unverified` (модель против, но ни один якорь не верен), `no_new_material`, `no_scored_options`.
+- Остановлен: `budget:*` (calls, tokens, time, window_5h, window_7d), `seat:failed`, `seat:timeout`, `seat:invalid`, `awaiting_manual`, `conductor:error`.
+- Состояния «работает» вне живого процесса не существует.
 
 ## Рабочий цикл T2 от начала до конца
 
