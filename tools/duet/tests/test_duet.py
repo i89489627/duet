@@ -506,6 +506,20 @@ class Profile(Base):
             duet.Run(self.spec, self.cfg, "t").call("A", role, brief, [], schema)
         self.assertEqual([argv[-1] for argv in seen], ["read-profile", "write-profile"])
 
+    def test_real_seat_templates_expand_every_placeholder(self):
+        """Мок-место пользуется только {python} и {root}; настоящий конфиг — {model}, {cwd} и т. д.
+        Первый живой прогон через CLI получил литерал «{model}» как текст промпта."""
+        cfg = json.loads((HERE.parent / "seats.json").read_text(encoding="utf-8"))
+        mapping = {"cwd": "C:/wt", "prompt_file": "C:/p.md", "schema": "C:/s.json", "max_steps": "4",
+                   "timeout": "60s", "model": ["--model", "m"], "session": ["--session", "s"]}
+        for name, seat in cfg["seats"].items():
+            for key in ("cmd", "cmd_read", "cmd_write"):
+                for arg in duet.expand(seat.get(key) or [], mapping):
+                    self.assertNotIn("{", arg, f"{name}.{key}")
+        argv = duet.expand(cfg["seats"]["mcode"]["cmd_read"], dict(mapping, session=[]))
+        self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--cwd") + 1],
+                          argv[argv.index("--max-steps") + 1], "--session" in argv), ("m", "C:/wt", "4", False))
+
 
 class Cache(Base):
     """Ответы прошлого запуска берутся только для ходов без записи, с той же моделью

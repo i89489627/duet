@@ -278,19 +278,24 @@ def scrub(text):
 
 
 def expand(argv, mapping):
-    """Подставляет плейсхолдеры-токены. Список расширяет, None убирает."""
+    """Подставляет плейсхолдеры в команду места. Токен `{имя}` целиком берёт значение
+    из mapping (список расширяется, None убирает); `{имя}` внутри строки — скаляр."""
+    base = {"root": ROOT, "python": sys.executable}
+    scalars = {**base, **{k: v for k, v in mapping.items() if not isinstance(v, (list, tuple)) and v is not None}}
     out = []
     for tok in argv:
-        if isinstance(tok, str) and tok in mapping:
-            v = mapping[tok]
+        if not isinstance(tok, str):
+            out.append(str(tok))
+        elif tok.startswith("{") and tok.endswith("}"):
+            v = mapping.get(tok[1:-1], base.get(tok[1:-1]))
             if isinstance(v, (list, tuple)):
                 out.extend(str(x) for x in v)
             elif v is not None:
                 out.append(str(v))
-        elif isinstance(tok, str):
-            out.append(tok.replace("{root}", str(ROOT)).replace("{python}", sys.executable))
         else:
-            out.append(str(tok))
+            for k, v in scalars.items():
+                tok = tok.replace("{" + k + "}", str(v))
+            out.append(tok)
     return out
 
 
