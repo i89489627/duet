@@ -550,11 +550,13 @@ def in_window(rule, tz_offset, now=None):
     return a <= mins < b if a <= b else mins >= a or mins < b
 
 
-def pick_model(seat, role, now=None):
+def pick_model(seat, role, now=None, strong=()):
     """Модель для роли. Механике хватает дешёвой; критике и красной команде даётся сильная,
-    если место разрешает её сейчас: strong_when «offpeak» — только в окно скидки места."""
+    если место разрешает её сейчас: strong_when «offpeak» — только в окно скидки места.
+    strong — роли, которым это назначила спецификация запуска (например, исследование)."""
     models = seat.get("models", {})
-    kind = "mechanic" if role in MECHANIC_ROLES else "strong" if role in STRONG_ROLES else "reason"
+    kind = ("mechanic" if role in MECHANIC_ROLES else
+            "strong" if role in STRONG_ROLES | set(strong) else "reason")
     if kind == "strong" and seat.get("strong_when") == "offpeak" and not (
             seat.get("offpeak") and in_window(seat["offpeak"], seat.get("tz", 8), now)):
         kind = "reason"
@@ -774,7 +776,7 @@ class Run:
         cwd = cwd or Path(seat.get("cwd", ROOT))
         if write:  # ручному месту каталог известен только из промпта
             tail = (tail or TAIL) + "\n\n" + WRITE_RULES + f"\n\nРабочий каталог: `{cwd}`. Файлы меняй только в нём."
-        model = pick_model(seat, role, now=self.started)
+        model = pick_model(seat, role, now=self.started, strong=self.spec.get("strong_roles", ()))
         prompt, hits = scrub(build_prompt(role, brief, inputs, schema, tail))
         masked = bool(hits)
         if masked:

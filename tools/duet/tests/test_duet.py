@@ -827,6 +827,21 @@ class Promos(Base):
         again = duet.Run.open(run.dir, self.spec, self.cfg)
         self.assertEqual(again.started, self.at(5, 23, 30))
 
+    def test_spec_can_give_a_research_role_the_strong_model(self):
+        """Исследовательскому ходу сильная модель нужна так же, как критике — но только если
+        это назначено в спецификации запуска и только в окно скидки места."""
+        self.cfg["seats"]["B"].update(models={"reason": "flash", "strong": "m4"}, strong_when="offpeak",
+                                      offpeak="23:00-09:00", tz=8)
+        self.spec["strong_roles"] = ["second-independent.md"]
+        self.steps(J(PA), J(PB))
+        run = duet.Run(self.spec, self.cfg, "t")
+        run.started = self.at(5, 23, 30)
+        duet.exchange_second(run, question="вопрос")
+        self.assertEqual([c["model_cfg"] for c in run.calls], [None, "m4"])
+        self.assertEqual(duet.pick_model(self.cfg["seats"]["B"], "second-independent.md", self.at(6, 12),
+                                         strong=["second-independent.md"]), "flash")  # вне окна скидки — основная
+        self.assertEqual(duet.pick_model(self.cfg["seats"]["B"], "second-independent.md", self.at(5, 23, 30)), "flash")
+
 
 class ManualAndResume(Base):
     def files(self):
