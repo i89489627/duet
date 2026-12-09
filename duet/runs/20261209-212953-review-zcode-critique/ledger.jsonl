@@ -1,0 +1,2 @@
+{"n": 1, "seat": "zcode", "role": "second-review", "model": "manual", "status": "interrupted", "t": 1796840993.0, "seconds": 360, "usage": {"input": 30000, "output": 0, "cache": 0}, "usage_estimated": true, "note": "остановлен на запросе разрешения записать файл"}
+{"n": 2, "seat": "zcode", "role": "second-review", "model": "manual", "status": "manual", "t": 1796841390.0, "seconds": 0, "usage": {"input": 0, "output": 4000, "cache": 0}, "usage_estimated": true, "note": "ответ текстом из той же сессии"}

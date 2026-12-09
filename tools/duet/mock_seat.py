@@ -21,6 +21,10 @@ def main():
     step = steps[i] if i < len(steps) else {"status": "failed", "output": "план ответов исчерпан"}
     if isinstance(step, str):
         step = {"output": step}
+    if step.get("touch"):  # имитация исполнителя, который меняет файл в своём рабочем каталоге
+        target = Path(step["touch"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("сделано\n", encoding="utf-8")
     res = {
         "schemaVersion": 1, "type": "exec.result",
         "sessionId": step.get("sessionId", "mvs_mock"),

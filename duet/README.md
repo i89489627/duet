@@ -8,35 +8,47 @@
 - `roles/` — ролевые промпты. Дирижёр ставит роль в начало хода: префикс стабильный, кэш работает.
 - `specs/` — спецификация запуска (`TEMPLATE.spec.json`): цель, требования, детерминированные проверки, бюджет, места.
 - `runs/` — артефакты запусков: каждый промпт, каждый ответ, журнал `ledger.jsonl` с токенами, отчёт.
+- `reviews/` — разборы кросс-ревью самого протокола.
 - `../tools/duet/` — дирижёр и его тесты.
 
 ## Запуск
 
 ```bash
 python -m unittest discover -s tools/duet/tests -t .          # тесты, без расхода квоты
-python tools/duet/duet.py review     --spec duet/specs/T-001.json --author zcode --critic mcode --artifact duet/protocol/03-exchanges.md
-python tools/duet/duet.py second     --spec duet/specs/T-001.json --question duet/specs/T-001.question.md
-python tools/duet/duet.py debate     --spec duet/specs/T-001.json --topic   duet/specs/T-001.topic.md
-python tools/duet/duet.py brainstorm --spec duet/specs/T-001.json --topic   duet/specs/T-001.topic.md --top 2
-python tools/duet/duet.py build      --spec duet/specs/T-001.json --driver zcode --task duet/specs/T-001.task.md
-python tools/duet/duet.py handoff    --spec duet/specs/T-001.json --from zcode --to mcode
+python tools/duet/duet.py review     --spec duet/specs/T-012.json --author zcode --critic mcode --artifact duet/protocol/03-exchanges.md --root <worktree>
+python tools/duet/duet.py second     --spec duet/specs/T-012.json --question duet/specs/T-012.question.md
+python tools/duet/duet.py debate     --spec duet/specs/T-012.json --topic   duet/specs/T-012.topic.md
+python tools/duet/duet.py brainstorm --spec duet/specs/T-012.json --topic   duet/specs/T-012.topic.md --top 2
+python tools/duet/duet.py build      --spec duet/specs/T-012.json --driver zcode --task duet/specs/T-012.task.md
+python tools/duet/duet.py handoff    --spec duet/specs/T-012.json --from zcode --to mcode
 python tools/duet/duet.py report     --run duet/runs/<id>
 ```
 
 Выходной код `0` — обмен дошёл до результата (`done`, `approve`, `resolved`), `2` — остановлен бюджетом, местом или правилами. Причина всегда в `result.json` и в `report.md`.
 
+## Место без headless-режима (сейчас — ZCode)
+
+Дирижёр записывает промпт, ставит запуск в `awaiting_manual` и печатает две команды. Ход выполняет сессия приложения по этому промпту. Ответ сохраняется в файл и принимается:
+
+```bash
+python tools/duet/duet.py submit --run duet/runs/<id> --step N --file ответ.json --usage-in 25000 --usage-out 3000
+python tools/duet/duet.py resume --run duet/runs/<id>
+```
+
+`resume` берёт пройденные ходы из кэша: повторный запуск обмена не тратит квоту.
+
 ## Типовая задача разработки
 
 1. Человек пишет `specs/<id>.json`: цель, требования, команды проверок, бюджет, места.
-2. `build` — исполнитель делает, дирижёр гоняет проверки; красные возвращаются исполнителю не больше `--fix-cap` раз.
-3. `review` — второй агент с чистым контекстом получает ровно три вещи: артефакт, требования, результаты проверок. Якоря находок проверяет код.
-4. Есть блокирующие находки — исполнитель правит, затем `review --delta <diff>`. Дельта-ревью одно.
-5. Человек смотрит `review.md` и мержит либо возвращает задачу. Для T1 при зелёных проверках мержит дирижёр.
+2. `build` — исполнитель делает в своём worktree, дирижёр гоняет проверки; красные возвращаются исполнителю не больше `--fix-cap` раз.
+3. `review` — второй агент с чистым контекстом получает ровно три вещи: артефакт, требования, результаты проверок. Якоря находок проверяет код; статус выводится из находок, а не из вердикта модели.
+4. Есть блокирующие находки — исполнитель правит (`build --fix-from duet/runs/<id ревью>`), затем `review --delta <diff>`. Дельта-ревью одно.
+5. Человек смотрит `review.md` и мержит либо возвращает задачу.
 6. Запуск коммитится: `spec.json`, `result.json`, `review.md`, `ledger.jsonl`.
 
 ## Типовая исследовательская задача
 
-1. `brainstorm` — независимая генерация двух агентов, объединение, оценки по критериям, красная команда по топу. Число вызовов фиксировано.
+1. `brainstorm` — независимая генерация, объединение дубликатов кодом, оценки по критериям, красная команда от места, которое вариант не предлагало. Число вызовов фиксировано: 6 при `--top 2`.
 2. `debate` — если остались настоящие развилки. Четыре хода максимум; разногласия с предлагаемой проверкой идут в проверки, без — в решение человека.
 3. `build` — для выбранного варианта, с проверками.
 
@@ -44,11 +56,13 @@ python tools/duet/duet.py report     --run duet/runs/<id>
 
 | Что | Статус |
 | --- | --- |
-| Правила остановки, бюджеты, валидация схем, проверка якорей | проверены 19 тестами на мок-местах |
+| Правила остановки, бюджеты (включая окна квот), валидация схем, проверка якорей, изоляция, кэш ответов, `submit`/`resume` | проверены тестами на мок-местах |
 | Контракт места `mcode` (флаги, JSON, расход токенов, логин приложения) | проверен одним дымовым вызовом 2026-12-09 |
-| Обмены с реальными агентами | не прогнаны |
+| Кросс-ревью протокола из чистого контекста | выполнено один раз: ZCode, GLM-5.4, сессия `sess_f0a681ea-6dae-4449-87a3-ff232499b5f6`; разбор в `reviews/D-001-zcode-critique.md` |
+| Обмены с реальными агентами через CLI | не прогнаны |
 | Эффект на качество решений | не измерен; план калибровки в `protocol/02-roles.md` |
-| Место `mcode` | заблокировано до решения пользователя по итогам сканирования |
-| Место `zcode` headless | не работает: CLI не даёт выбрать модель |
+| Место `mcode` | заблокировано до решения человека по итогам сканирования |
+| Место `zcode` headless | не работает: CLI не даёт выбрать модель; используется ручной путь |
+| Создание worktree дирижёром | код есть, тестами не покрыт (тесты не создают настоящих worktree в репозитории) |
 
 Прежний протокол и его файлы лежат в `../vendor/agentic-sdlc-kit/` для справки.

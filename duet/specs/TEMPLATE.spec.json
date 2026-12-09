@@ -6,12 +6,12 @@
     "Второе требование"
   ],
   "constraints": [
-    "Например: не трогать vendor/; не ставить пакеты глобально"
+    "Не трогать tools/duet/, duet/roles/, duet/protocol/ и duet/specs/: это дирижёр и правила",
+    "Сторонние скиллы и агент-паки — только после skillspector scan <dir> --no-llm с вердиктом SAFE/LOW; установка глобальных пакетов — не полномочие агента",
+    "Секреты не писать в файлы, ответы и команды"
   ],
-  "context_files": [
-    "duet/README.md"
-  ],
-  "seats": {"A": "zcode", "B": "mcode", "merge": "mcode"},
+  "context_files": [],
+  "seats": {"A": "zcode", "B": "mcode"},
   "risk": "T2",
   "budget": {"max_calls": 8, "max_tokens": 300000, "max_seconds": 1800},
   "checks": [

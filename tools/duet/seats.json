@@ -1,39 +1,39 @@
 {
-  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в cmd: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python}. Ключ status — состояние места, дирижёр его не читает.",
+  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в командах: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python}. cmd_read — роли без записи файлов, cmd_write — роли исполнителя. Ключ status дирижёр не читает.",
   "seats": {
-    "mcode": {
-      "status": "Заблокировано до решения пользователя: SkillSpector оценил assets пакета @minimax-ai/code 0.8.5 как CRITICAL (все HIGH — текст собственного предохранителя харнесса). CLI снят. Проверено 2026-12-09: логин приложения подхватывается, JSON-контракт совпадает.",
-      "cmd": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--input", "-", "{model}", "{session}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
-      "prompt_via_stdin": true,
-      "usage_json": true,
-      "resume": true,
-      "model": "minimax/MiniMax-M3.1-Flash",
-      "fresh_session_tokens": 16000,
-      "continued_session_tokens": 20000,
-      "max_steps": 8,
-      "timeout": "180s",
-      "hard_timeout": 900
-    },
     "zcode": {
-      "status": "Не работает headless: zcode 0.18.4 отвечает «Select a model before sending a message», флага --model нет. Ходы стороны ZCode выполняются через сессии приложения.",
-      "cmd": ["node", "C:/Program Files/ZCode/resources/glm/zcode.cjs", "-p", "Ты участвуешь в обмене по протоколу duet. Прочитай приложенный файл и выполни задание из него. Ответ — только JSON.", "--attach", "{prompt_file}", "--cwd", "{cwd}", "--json", "--mode", "plan", "--disallowed-tools", "Bash Edit Write"],
+      "status": "Ручное место (manual): headless zcode 0.18.4 отвечает «Select a model before sending a message», флага --model нет. Дирижёр записывает промпт и останавливается на awaiting_manual; ход выполняет сессия приложения ZCode, ответ принимается командой submit. Шаблоны команд оставлены на случай, когда CLI позволит выбрать модель.",
+      "manual": true,
+      "isolated": false,
+      "cmd_read": ["node", "C:/Program Files/ZCode/resources/glm/zcode.cjs", "-p", "Ты участвуешь в обмене по протоколу duet. Прочитай приложенный файл и выполни задание из него. Ответ — только JSON.", "--attach", "{prompt_file}", "--cwd", "{cwd}", "--json", "--mode", "plan", "--disallowed-tools", "Bash Edit Write"],
+      "cmd_write": ["node", "C:/Program Files/ZCode/resources/glm/zcode.cjs", "-p", "Ты участвуешь в обмене по протоколу duet. Прочитай приложенный файл и выполни задание из него. Ответ — только JSON.", "--attach", "{prompt_file}", "--cwd", "{cwd}", "--json", "--mode", "edit"],
       "prompt_via_stdin": false,
       "usage_json": false,
-      "resume": false,
-      "fresh_session_tokens": 16000,
-      "continued_session_tokens": 20000,
-      "max_steps": 2,
+      "max_steps_read": 2,
+      "max_steps_write": 40,
+      "timeout": "300s",
+      "hard_timeout": 1200,
+      "models": {"reason": null, "mechanic": null}
+    },
+    "mcode": {
+      "status": "Заблокировано до решения пользователя: SkillSpector оценил assets пакета @minimax-ai/code 0.8.5 как CRITICAL (все HIGH — текст собственного предохранителя харнесса), а правило пользователя — ставить только при SAFE/LOW. CLI снят. Контракт проверен 2026-12-09 одним дымовым вызовом: логин приложения подхватывается, JSON совпадает. У mcode нет штатного режима «только чтение»: cmd_read ограничивает число шагов, а запрет записи держится на промпте роли.",
+      "isolated": true,
+      "cmd_read": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--input", "-", "{model}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
+      "cmd_write": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--input", "-", "{model}", "{session}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
+      "prompt_via_stdin": true,
+      "usage_json": true,
+      "max_steps_read": 4,
+      "max_steps_write": 40,
       "timeout": "180s",
-      "hard_timeout": 900
+      "hard_timeout": 1500,
+      "models": {"reason": "minimax/MiniMax-M3.1-Flash", "mechanic": "minimax/MiniMax-M3.1-Flash", "strong": "minimax/MiniMax-M4"}
     },
     "mock": {
-      "status": "Мок-место: отвечает по плану из переменной окружения DUET_MOCK_PLAN.",
+      "status": "Мок-место для тестов: отвечает по плану из переменной окружения DUET_MOCK_PLAN.",
       "cmd": ["{python}", "{root}/tools/duet/mock_seat.py"],
       "prompt_via_stdin": true,
       "usage_json": true,
-      "resume": false,
-      "fresh_session_tokens": 16000,
-      "continued_session_tokens": 5000
+      "isolated": false
     }
   },
   "cost": {
