@@ -1,0 +1,22 @@
+{
+  "id": "T-000",
+  "goal": "Одним предложением: что должно получиться.",
+  "requirements": [
+    "Измеримое требование: как понять, что оно выполнено",
+    "Второе требование"
+  ],
+  "constraints": [
+    "Например: не трогать vendor/; не ставить пакеты глобально"
+  ],
+  "context_files": [
+    "duet/README.md"
+  ],
+  "seats": {"A": "zcode", "B": "mcode", "merge": "mcode"},
+  "risk": "T2",
+  "budget": {"max_calls": 8, "max_tokens": 300000, "max_seconds": 1800},
+  "checks": [
+    {"id": "tests", "cmd": "python -m unittest discover -s tools/duet/tests -t .", "expect_exit": 0, "timeout": 300}
+  ],
+  "criteria": ["ценность", "осуществимость", "риск"],
+  "merge": "human"
+}

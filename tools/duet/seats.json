@@ -1,0 +1,48 @@
+{
+  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в cmd: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python}. Ключ status — состояние места, дирижёр его не читает.",
+  "seats": {
+    "mcode": {
+      "status": "Заблокировано до решения пользователя: SkillSpector оценил assets пакета @minimax-ai/code 0.8.5 как CRITICAL (все HIGH — текст собственного предохранителя харнесса). CLI снят. Проверено 2026-12-09: логин приложения подхватывается, JSON-контракт совпадает.",
+      "cmd": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--input", "-", "{model}", "{session}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
+      "prompt_via_stdin": true,
+      "usage_json": true,
+      "resume": true,
+      "model": "minimax/MiniMax-M3.1-Flash",
+      "fresh_session_tokens": 16000,
+      "continued_session_tokens": 20000,
+      "max_steps": 8,
+      "timeout": "180s",
+      "hard_timeout": 900
+    },
+    "zcode": {
+      "status": "Не работает headless: zcode 0.18.4 отвечает «Select a model before sending a message», флага --model нет. Ходы стороны ZCode выполняются через сессии приложения.",
+      "cmd": ["node", "C:/Program Files/ZCode/resources/glm/zcode.cjs", "-p", "Ты участвуешь в обмене по протоколу duet. Прочитай приложенный файл и выполни задание из него. Ответ — только JSON.", "--attach", "{prompt_file}", "--cwd", "{cwd}", "--json", "--mode", "plan", "--disallowed-tools", "Bash Edit Write"],
+      "prompt_via_stdin": false,
+      "usage_json": false,
+      "resume": false,
+      "fresh_session_tokens": 16000,
+      "continued_session_tokens": 20000,
+      "max_steps": 2,
+      "timeout": "180s",
+      "hard_timeout": 900
+    },
+    "mock": {
+      "status": "Мок-место: отвечает по плану из переменной окружения DUET_MOCK_PLAN.",
+      "cmd": ["{python}", "{root}/tools/duet/mock_seat.py"],
+      "prompt_via_stdin": true,
+      "usage_json": true,
+      "resume": false,
+      "fresh_session_tokens": 16000,
+      "continued_session_tokens": 5000
+    }
+  },
+  "cost": {
+    "glm-5.4": {"input": 4.6, "cache": 1.1, "output": 16},
+    "glm-5.3-flash": {"input": 1.15, "cache": 0.28, "output": 4},
+    "glm-5.3": {"input": 6.9, "cache": 1.7, "output": 24}
+  },
+  "plans": {
+    "glm": "кредиты = (вход*ki + кэш*kc + выход*ko)/10000; окна 5 ч и неделя: Lite 2000/10000, Pro 12000/60000, Max 28000/140000; вне пика x0.5 (пик: пн-пт 09:00-13:00 МСК)",
+    "minimax_m_plan": "окно 5 ч (все модели, кроме M4) и неделя (все модели); размеры зависят от тарифа; остаток показывает /status в приложении"
+  }
+}
