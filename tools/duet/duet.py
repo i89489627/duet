@@ -582,7 +582,7 @@ class Run:
         потраченные токены и время — из журнала, чтобы бюджет не начинался заново."""
         run = cls.__new__(cls)
         run._fields(spec, cfg)
-        run.id, run.dir = Path(run_dir).name, Path(run_dir)
+        run.id, run.dir = Path(run_dir).name, Path(run_dir).resolve()  # место запускается из своего cwd: пути абсолютны
         run.ledger = run.dir / "ledger.jsonl"
         run.resumed = True
         for c in read_ledger(run.ledger):

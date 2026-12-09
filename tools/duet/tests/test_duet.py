@@ -773,6 +773,13 @@ class ManualAndResume(Base):
         self.assertEqual(again.flags, {"secrets_masked"})
         self.assertEqual((again.spent(), again.past), (1210, 4.0))
 
+    def test_run_opened_by_relative_path_keeps_paths_absolute(self):
+        """Место запускается из своего cwd: относительный путь к схеме искали бы там, а не в каталоге запуска."""
+        run = duet.Run(self.spec, self.cfg, "t")
+        again = duet.Run.open(os.path.relpath(run.dir, Path.cwd()), self.spec, self.cfg)
+        self.assertTrue(again.dir.is_absolute())
+        self.assertEqual(again.dir, run.dir.resolve())
+
 
 class Rename(Base):
     def test_rename_into_protected_path_is_seen_from_both_sides(self):
