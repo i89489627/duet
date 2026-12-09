@@ -1,10 +1,10 @@
 {
-  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в командах: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python}. cmd_read — роли без записи файлов, cmd_write — роли исполнителя. Ключ status дирижёр не читает.",
+  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в командах: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python}. cmd_read — роли без записи файлов, cmd_write — роли исполнителя. Лимит шагов можно задать роли отдельно: max_steps_<роль>. Ключ status дирижёр не читает.",
   "seats": {
     "zcode": {
-      "status": "Ручное место (manual): headless zcode 0.18.4 отвечает «Select a model before sending a message», флага --model нет. Дирижёр записывает промпт и останавливается на awaiting_manual; ход выполняет сессия приложения ZCode, ответ принимается командой submit. Шаблоны команд оставлены на случай, когда CLI позволит выбрать модель.",
+      "status": "Ручное место (manual): headless zcode 0.18.4 отвечает «Select a model before sending a message», флага --model нет. Дирижёр записывает промпт и останавливается на awaiting_manual; ход выполняет сессия приложения ZCode, ответ принимается командой submit. Изоляция включена: для роли исполнителя дирижёр создаёт worktree и называет его в промпте, иначе исполнитель работал бы в дереве владельца. Шаблоны команд оставлены на случай, когда CLI позволит выбрать модель.",
       "manual": true,
-      "isolated": false,
+      "isolated": true,
       "cmd_read": ["node", "C:/Program Files/ZCode/resources/glm/zcode.cjs", "-p", "Ты участвуешь в обмене по протоколу duet. Прочитай приложенный файл и выполни задание из него. Ответ — только JSON.", "--attach", "{prompt_file}", "--cwd", "{cwd}", "--json", "--mode", "plan", "--disallowed-tools", "Bash Edit Write"],
       "cmd_write": ["node", "C:/Program Files/ZCode/resources/glm/zcode.cjs", "-p", "Ты участвуешь в обмене по протоколу duet. Прочитай приложенный файл и выполни задание из него. Ответ — только JSON.", "--attach", "{prompt_file}", "--cwd", "{cwd}", "--json", "--mode", "edit"],
       "prompt_via_stdin": false,
@@ -16,17 +16,22 @@
       "models": {"reason": null, "mechanic": null}
     },
     "mcode": {
-      "status": "Заблокировано до решения пользователя: SkillSpector оценил assets пакета @minimax-ai/code 0.8.5 как CRITICAL (все HIGH — текст собственного предохранителя харнесса), а правило пользователя — ставить только при SAFE/LOW. CLI снят. Контракт проверен 2026-12-09 одним дымовым вызовом: логин приложения подхватывается, JSON совпадает. У mcode нет штатного режима «только чтение»: cmd_read ограничивает число шагов, а запрет записи держится на промпте роли.",
+      "status": "Разрешено владельцем 2026-12-09 поверх вердикта SkillSpector CRITICAL (правило SAFE/LOW — общее, исключение записано здесь). Разбор: 14 из 32 HIGH указывают в промпт классификатора прав самого харнесса, остальные проверенные — защитные формулировки и примеры; те же строки есть в app.asar установленного приложения MiniMax Code; харнесс ZCode тот же сканер оценивает как HIGH и «DO NOT INSTALL». Контракт проверен 2026-12-09 двумя дымовыми вызовами: логин приложения подхватывается, JSON совпадает, вход тривиального хода около 17 тыс. токенов. У mcode нет штатного режима «только чтение»: cmd_read ограничивает число шагов, а запрет записи держится на промпте роли.",
       "isolated": true,
-      "cmd_read": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--input", "-", "{model}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
-      "cmd_write": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--input", "-", "{model}", "{session}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
+      "cmd_read": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--advisor", "off", "--input", "-", "{model}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
+      "cmd_write": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--advisor", "off", "--input", "-", "{model}", "{session}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
       "prompt_via_stdin": true,
       "usage_json": true,
       "max_steps_read": 4,
+      "max_steps_second-review": 40,
       "max_steps_write": 40,
       "timeout": "180s",
+      "timeout_second-review": "900s",
       "hard_timeout": 1500,
-      "models": {"reason": "minimax/MiniMax-M3.1-Flash", "mechanic": "minimax/MiniMax-M3.1-Flash", "strong": "minimax/MiniMax-M4"}
+      "models": {"reason": "minimax/MiniMax-M3.1-Flash", "mechanic": "minimax/MiniMax-M3.1-Flash", "strong": "minimax/MiniMax-M4"},
+      "strong_when": "offpeak",
+      "offpeak": "23:00-09:00",
+      "tz": 8
     },
     "mock": {
       "status": "Мок-место для тестов: отвечает по плану из переменной окружения DUET_MOCK_PLAN.",
@@ -37,12 +42,13 @@
     }
   },
   "cost": {
+    "_offpeak": {"outside": "Mon-Fri 14:00-18:00", "tz": 8, "rate": 0.5, "source": "https://docs.z.ai/devpack/overview"},
     "glm-5.4": {"input": 4.6, "cache": 1.1, "output": 16},
-    "glm-5.3-flash": {"input": 1.15, "cache": 0.28, "output": 4},
+    "glm-5.3-flash": {"input": 1.15, "cache": 0.28, "output": 4, "promo_until": "2026-12-24", "after": {"input": 2.3, "cache": 0.56, "output": 8}},
     "glm-5.3": {"input": 6.9, "cache": 1.7, "output": 24}
   },
   "plans": {
-    "glm": "кредиты = (вход*ki + кэш*kc + выход*ko)/10000; окна 5 ч и неделя: Lite 2000/10000, Pro 12000/60000, Max 28000/140000; вне пика x0.5 (пик: пн-пт 09:00-13:00 МСК)",
-    "minimax_m_plan": "окно 5 ч (все модели, кроме M4) и неделя (все модели); размеры зависят от тарифа; остаток показывает /status в приложении"
+    "glm": "тариф владельца — Pro (со слов владельца, 2026-12-09): 12 000 кредитов за 5 часов, 60 000 за неделю. Кредиты = (вход*ki + кэш*kc + выход*ko)/10000. Вне пика x0.5: пик пн-пт 14:00-18:00 UTC+8 = 09:00-13:00 МСК. Промо GLM-5.3-Flash x0.5 до 24.12.2026. Скидки на GLM-5.4 на официальной странице нет.",
+    "minimax_m_plan": "окно 5 ч (все модели, кроме M4) и неделя (все модели, M4 — только неделя); размеры зависят от тарифа и не опубликованы. Промо: вне пика x0.5 ежедневно 23:00-09:00 UTC+8 = 18:00-04:00 МСК, все языковые модели, только в MiniMax Code, конец не объявлен. Множители моделей не опубликованы — кредиты дирижёр не оценивает, считает токены."
   }
 }

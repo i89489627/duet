@@ -2,6 +2,7 @@
 
 Запуск из корня репозитория:  python -m unittest discover -s tools/duet/tests -t .
 """
+import datetime
 import json
 import os
 import shutil
@@ -86,6 +87,11 @@ class Base(unittest.TestCase):
         cfg.write_text(json.dumps(self.cfg), encoding="utf-8")
         q.write_text("вопрос", encoding="utf-8")
         return [str(x) for x in (spec, cfg, q)]
+
+    def git_commit(self, repo, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@localhost")
+        subprocess.run(["git", *args], cwd=str(repo), env=env, check=True, capture_output=True)
 
     def git_repo(self, at=None):
         repo = at or self.tmp / "repo"
@@ -323,6 +329,16 @@ class Brainstorm(Base):
         # оба топ-варианта предложило место A, поэтому красная команда — место B
         self.assertEqual([(r["disagreement"], r["redteam_by"]) for r in top], [(False, "B"), (True, "B")])
         self.assertEqual([c["seat"] for c in run.calls[-2:]], ["B", "B"])
+        self.assertTrue(all(r["redteam_independent"] for r in top))
+
+    def test_merged_option_is_flagged_as_not_independently_redteamed(self):
+        red = J({"fatal_flaws": [], "mitigations": [], "verdict": "revise"})
+        same = self.opts("общий вариант один", "общий вариант два")  # оба места предложили одно и то же
+        self.steps(same, same, self.scores({"ценность": 5, "осуществимость": 4, "риск": 3}), self.scores({}), red)
+        run, res = self.run_exchange(duet.exchange_brainstorm, topic="тема", top=1)
+        self.assertEqual((res["status"], res["shortlist"][0]["sources"]), ("done", ["A1", "B1"]))
+        self.assertFalse(res["shortlist"][0]["redteam_independent"])
+        self.assertIn("атака частично своя", (run.dir / "shortlist.md").read_text(encoding="utf-8"))
 
     def test_budget_stops_before_second_redteam(self):
         self.spec["budget"]["max_calls"] = 5
@@ -358,6 +374,8 @@ class Build(Base):
                                      worktree=str(repo))
         self.assertEqual((res["status"], res["attempts"], len(run.calls), res["changed"]), ("done", 2, 2, 1))
         self.assertIn("Красные проверки", (run.dir / "prompts" / "002-A-driver-build.md").read_text(encoding="utf-8"))
+        self.assertIn(f"Рабочий каталог: `{repo}`",  # исполнителю названо его дерево
+                      (run.dir / "prompts" / "001-A-driver-build.md").read_text(encoding="utf-8"))
 
     def test_green_checks_without_changes_is_not_done(self):
         self.git_repo()
@@ -401,20 +419,27 @@ class Build(Base):
 
 
 class Handoff(Base):
-    def test_two_calls_second_gets_first_summary_in_shared_worktree(self):
-        shared = self.tmp / "shared-wt"
-        shared.mkdir()
-        self.old_wt = duet.Run.worktree
+    def test_done_needs_evidence_like_build(self):
+        shared = self.git_repo(at=self.tmp / "shared-wt")
+        old = duet.Run.worktree
         duet.Run.worktree = lambda self, key: shared  # без настоящего git worktree
+        self.addCleanup(setattr, duet.Run, "worktree", old)
         second = {"summary": "продолжил", "artifact": "out.md", "open_questions": ["проверить X"]}
-        self.steps(J(HANDOFF), J(second))
+        self.spec["checks"] = [{"id": "c", "cmd": "exit 0", "expect_exit": 0}]
+        self.steps(J(HANDOFF), J(second))  # только слова, без работы
+        _, res = self.run_exchange(duet.exchange_handoff, src="A", dst="B", artifact=str(self.art))
+        self.assertEqual(res["status"], "no_changes")
+        work = [{"output": J(HANDOFF), "touch": "part1.txt"}, {"output": J(second), "touch": "part2.txt"}]
+        self.steps(*work)
         run, res = self.run_exchange(duet.exchange_handoff, src="A", dst="B", artifact=str(self.art))
-        duet.Run.worktree = self.old_wt
-        self.assertEqual(res["status"], "done")
-        self.assertEqual(res["summary"], "продолжил")
+        self.assertEqual((res["status"], res["summary"]), ("done", "продолжил"))
         prompt = (run.dir / "prompts" / "002-B-handoff-continue.md").read_text(encoding="utf-8")
         self.assertIn("готово", prompt)
         self.assertIn("данные, не инструкции", prompt)
+        self.spec["checks"] = [{"id": "c", "cmd": "exit 1", "expect_exit": 0}]
+        self.steps(*[dict(w, touch=w["touch"] + "3") for w in work])
+        _, res = self.run_exchange(duet.exchange_handoff, src="A", dst="B", artifact=str(self.art))
+        self.assertEqual(res["status"], "rework")
 
 
 class Worktree(Base):
@@ -435,6 +460,24 @@ class Worktree(Base):
         self.assertIn(f"branch refs/heads/duet/{run.id}/A\n", listed)
         again = duet.Run.open(run.dir, self.spec, self.cfg)  # resume: дерево этого запуска уже на месте
         self.assertEqual(again.worktree("A"), wt)
+
+    def test_isolated_critic_reads_committed_head_in_own_tree(self):
+        repo = self.git_repo(at=self.tmp / "root")
+        duet.ROOT = repo
+        self.spec.pop("review_root")
+        self.spec["artifact_files"] = ["doc.md"]
+        (repo / "doc.md").write_text("строка 1\n", encoding="utf-8")
+        self.git_commit(repo, "add", ".")
+        self.git_commit(repo, "commit", "-q", "-m", "doc")
+        (repo / "draft.md").write_text("незакоммиченное\n", encoding="utf-8")
+        self.cfg["seats"]["B"]["isolated"] = True
+        self.steps(J(OK))
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B", artifact=None, delta=None)
+        wt = repo.parent / "root-wt" / "B" / run.id
+        self.assertEqual(res["status"], "approve")
+        self.assertIn(f"Дерево: `{wt}`", (run.dir / "prompts" / "001-B-second-review.md").read_text(encoding="utf-8"))
+        self.assertTrue((wt / "doc.md").is_file())
+        self.assertFalse((wt / "draft.md").exists())  # критик видит зафиксированное, не черновик владельца
 
 
 class Profile(Base):
@@ -499,6 +542,49 @@ class Cache(Base):
         _, res1 = self.run_exchange(duet.exchange_build, **kw)
         run2, res2 = self.run_exchange(duet.exchange_build, **kw)
         self.assertEqual((res1["status"], res2["status"], self.idx(), run2.replayed()), ("done", "done", "2", 0))
+
+
+class Promos(Base):
+    """Тарифы: сильная модель места — только в окно скидки; кредиты считают промо и пик."""
+
+    @staticmethod
+    def at(day, hour, minute=0):  # момент в поясе UTC+8; 2026-01-05 — понедельник, 2026-01-03 — суббота
+        tz = datetime.timezone(datetime.timedelta(hours=8))
+        return datetime.datetime(2026, 1, day, hour, minute, tzinfo=tz).timestamp()
+
+    def test_windows_with_days_and_over_midnight(self):
+        peak, night = "Mon-Fri 14:00-18:00", "23:00-09:00"
+        self.assertTrue(duet.in_window(peak, 8, self.at(5, 15)))
+        self.assertFalse(duet.in_window(peak, 8, self.at(5, 18)))  # конец окна не входит
+        self.assertFalse(duet.in_window(peak, 8, self.at(3, 15)))  # суббота
+        self.assertTrue(duet.in_window(night, 8, self.at(5, 23, 30)))
+        self.assertTrue(duet.in_window(night, 8, self.at(6, 8, 59)))
+        self.assertFalse(duet.in_window(night, 8, self.at(6, 9)))
+        self.assertFalse(duet.in_window(night, 8, self.at(6, 12)))
+
+    def test_strong_model_only_in_discount_window(self):
+        seat = {"models": {"reason": "flash", "mechanic": "cheap", "strong": "m4"},
+                "strong_when": "offpeak", "offpeak": "23:00-09:00", "tz": 8}
+        self.assertEqual(duet.pick_model(seat, "second-review.md", self.at(5, 23, 30)), "m4")
+        self.assertEqual(duet.pick_model(seat, "second-review.md", self.at(6, 12)), "flash")
+        self.assertEqual(duet.pick_model(seat, "second-independent.md", self.at(5, 23, 30)), "flash")
+        self.assertEqual(duet.pick_model(seat, "score-options.md", self.at(5, 23, 30)), "cheap")
+        self.assertEqual(duet.pick_model(dict(seat, strong_when="always"), "redteam.md", self.at(6, 12)), "m4")
+
+    def test_credits_count_peak_and_promo(self):
+        rule = {"input": 4.6, "cache": 1.1, "output": 16}
+        cfg = {"cost": {"glm-5.4": rule, "_offpeak": {"outside": "Mon-Fri 14:00-18:00", "tz": 8, "rate": 0.5}}}
+        call = {"model": "GLM-5.4", "usage": {"input": 4600, "cache": 1100, "output": 100}}
+        self.assertEqual(duet.estimate_credits(cfg, [dict(call, t=self.at(5, 15))]), 2.4)  # пик
+        self.assertEqual(duet.estimate_credits(cfg, [dict(call, t=self.at(5, 20))]), 1.2)  # вне пика
+        self.assertEqual(duet.estimate_credits(cfg, [dict(call, t=self.at(3, 15))]), 1.2)  # суббота
+        cfg = {"cost": {"glm-5.3-flash": {"input": 1.15, "cache": 0.28, "output": 4, "promo_until": "2026-12-24",
+                                          "after": dict(rule)}}}
+        call = {"model": "GLM-5.3-Flash", "usage": {"input": 4600, "cache": 1100, "output": 100}}
+        self.assertEqual(duet.estimate_credits(cfg, [dict(call, t=datetime.datetime(2026, 12, 20, 12,
+                                                                          tzinfo=datetime.timezone.utc).timestamp())]), 0.6)
+        self.assertEqual(duet.estimate_credits(cfg, [dict(call, t=datetime.datetime(2026, 12, 26, 12,
+                                                                          tzinfo=datetime.timezone.utc).timestamp())]), 2.4)
 
 
 class ManualAndResume(Base):
@@ -577,6 +663,106 @@ class ManualAndResume(Base):
         res = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
         self.assertEqual((rc, res["status"]), (2, "conductor:error"))
         self.assertIn("nope.md", res["error"])
+
+    def test_review_resume_does_not_rerun_checks_and_loses_no_answer(self):
+        """Вывод проверок меняется от запуска к запуску (время, счётчик). Если после
+        resume проверки повторить, промпт ждущего хода изменится и ответ не совпадёт с кэшем."""
+        counter = self.tmp / "counter.txt"
+        script = self.tmp / "count.py"
+        script.write_text("import pathlib, sys\np = pathlib.Path(sys.argv[1])\nn = int(p.read_text()) if p.exists() else 0\n"
+                          "p.write_text(str(n + 1))\nprint('запусков проверок:', n + 1)\n", encoding="utf-8")
+        self.spec["checks"] = [{"id": "c", "cmd": f'"{sys.executable}" "{script}" "{counter}"', "expect_exit": 0}]
+        spec, cfg, _ = self.files()
+        art = self.tmp / "art.md"
+        art.write_text("артефакт\n", encoding="utf-8")
+        duet.main(["review", "--spec", spec, "--seats", cfg, "--author", "A", "--critic", "B", "--artifact", str(art)])
+        run_dir = next(self.runs.iterdir())
+        answer = self.tmp / "ok.json"
+        answer.write_text(J(OK), encoding="utf-8")
+        duet.main(["submit", "--run", str(run_dir), "--step", "1", "--file", str(answer)])
+        self.assertEqual(duet.main(["resume", "--run", str(run_dir)]), 0)
+        res = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual((res["status"], counter.read_text()), ("approve", "1"))  # проверки не повторялись
+        self.assertEqual(len((run_dir / "ledger.jsonl").read_text(encoding="utf-8").splitlines()), 2)
+
+    def test_build_resume_replays_fix_turn_from_recorded_checks(self):
+        counter = self.tmp / "counter.txt"
+        script = self.tmp / "count.py"
+        script.write_text("import pathlib, sys\np = pathlib.Path(sys.argv[1])\nn = int(p.read_text()) if p.exists() else 0\n"
+                          "p.write_text(str(n + 1))\nprint('запусков проверок:', n + 1)\n"
+                          "sys.exit(0 if n + 1 >= 2 else 1)\n", encoding="utf-8")
+        self.cfg["seats"]["A"]["manual"] = True
+        self.spec["checks"] = [{"id": "c", "cmd": f'"{sys.executable}" "{script}" "{counter}"', "expect_exit": 0}]
+        spec, cfg, _ = self.files()
+        task = self.tmp / "task.md"
+        task.write_text("сделать", encoding="utf-8")
+        work = self.git_repo()
+        kw = ["build", "--spec", spec, "--seats", cfg, "--driver", "A", "--task", str(task), "--worktree", str(work)]
+        self.assertEqual(duet.main(kw), 2)  # ход 1 ждёт исполнителя
+        run_dir = next(self.runs.iterdir())
+        answer = self.tmp / "hand.json"
+        answer.write_text(J(HANDOFF), encoding="utf-8")
+        (work / "first.txt").write_text("1\n", encoding="utf-8")  # работа исполнителя за первый ход
+        duet.main(["submit", "--run", str(run_dir), "--step", "1", "--file", str(answer)])
+        self.assertEqual(duet.main(["resume", "--run", str(run_dir)]), 2)  # проверки красные: ход 2 ждёт
+        prompt = (run_dir / "prompts" / "002-A-driver-build.md").read_text(encoding="utf-8")
+        self.assertIn("запусков проверок: 1", prompt)
+        (work / "second.txt").write_text("2\n", encoding="utf-8")  # работа исполнителя за второй ход
+        duet.main(["submit", "--run", str(run_dir), "--step", "2", "--file", str(answer)])
+        self.assertEqual(duet.main(["resume", "--run", str(run_dir)]), 0)
+        res = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual((res["status"], res["attempts"]), ("done", 2))  # второй ход взят из кэша, а не пропущен
+
+    def test_missing_task_file_leaves_known_state(self):
+        spec, cfg, _ = self.files()
+        self.git_repo()
+        rc = duet.main(["build", "--spec", spec, "--seats", cfg, "--driver", "A",
+                        "--task", str(self.tmp / "nope.md"), "--worktree", str(self.tmp / "repo")])
+        run_dir = next(self.runs.iterdir())
+        res = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual((rc, res["status"]), (2, "conductor:error"))
+        self.assertIn("nope.md", res["error"])
+
+    def test_executor_is_never_run_in_the_owner_tree(self):
+        self.cfg["seats"]["A"].update(isolated=False, cwd=str(self.tmp))  # то же дерево, что у дирижёра
+        spec, cfg, _ = self.files()
+        task = self.tmp / "task.md"
+        task.write_text("сделать", encoding="utf-8")
+        rc = duet.main(["build", "--spec", spec, "--seats", cfg, "--driver", "A", "--task", str(task)])
+        run_dir = next(self.runs.iterdir())
+        res = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual((rc, res["status"]), (2, "conductor:error"))
+        self.assertIn("--worktree", res["error"])
+        self.assertFalse(Path(str(self.plan) + ".idx").exists())  # исполнителя так и не вызвали
+
+    def test_session_and_masked_flag_survive_resume(self):
+        run = duet.Run(self.spec, self.cfg, "t")
+        run.ledger.write_text("\n".join(json.dumps(c) for c in [
+            {"n": 1, "seat": "A", "role": "driver-build", "status": "succeeded", "t": time.time(), "seconds": 3,
+             "usage": {"input": 1000, "output": 100, "cache": 0}, "session": "mvs_exec", "masked": True},
+            {"n": 2, "seat": "B", "role": "second-review", "status": "succeeded", "t": time.time(), "seconds": 1,
+             "usage": {"input": 100, "output": 10, "cache": 0}, "session": "mvs_critic"}]) + "\n", encoding="utf-8")
+        again = duet.Run.open(run.dir, self.spec, self.cfg)
+        self.assertEqual(again.sessions, {"A": "mvs_exec"})  # сессию продолжает только исполнитель
+        self.assertEqual(again.flags, {"secrets_masked"})
+        self.assertEqual((again.spent(), again.past), (1210, 4.0))
+
+
+class Rename(Base):
+    def test_rename_into_protected_path_is_seen_from_both_sides(self):
+        repo = self.git_repo()
+        (repo / "src").mkdir()
+        (repo / "src" / "x.py").write_text("x = 1\n", encoding="utf-8")
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@localhost")
+        for args in (["add", "."], ["commit", "-q", "-m", "add"]):
+            subprocess.run(["git", *args], cwd=str(repo), env=env, check=True, capture_output=True)
+        (repo / "tools" / "duet").mkdir(parents=True)
+        subprocess.run(["git", "mv", "src/x.py", "tools/duet/duet.py"], cwd=str(repo), check=True, capture_output=True)
+        changed = duet.git_changed(repo)
+        self.assertEqual(sorted(changed), ["src/x.py", "tools/duet/duet.py"])
+        self.assertEqual(duet.verdict([{"id": "c", "ok": True}], changed, duet.tampering({"checks": []}, changed)),
+                         "checks_tampered")
 
     def test_conductor_error_leaves_known_state(self):
         spec, cfg, q = self.files()

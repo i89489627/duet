@@ -55,13 +55,23 @@
 - **[S21] Agent Team.** https://code.minimax.io/docs/code/agents/team.md
   Единственная рекомендация страницы: ясная цель, критерии приёмки, ограничения.
 
-## Тарифы
+## Тарифы и промо
 
 - **[S19] MiniMax M Plan: usage rules.** https://platform.minimax.io/docs/m-plan/usage-rules
-- **[S20] GLM Coding Plan: overview.** https://docs.z.ai/devpack/overview
+  M4, изображения и видео на Go, Explore, Build тратят только недельную квоту; остальные модели — оба окна. Окна начинаются с первого использования и сбрасываются по времени, а не по остатку. «MiniMax CLI: `mmx quota`» — в установленном `mcode` 0.8.5 такой команды нет.
+- **[S20] GLM Coding Plan: overview.** https://docs.z.ai/devpack/overview (обновлена 2026-12-09, 10:25 UTC)
+  Формула кредитов, множители моделей, окна Lite/Pro/Max, пик пн–пт 14:00–18:00 UTC+8, промо: GLM-5.3-Flash за полцены с 24.11 по 24.12.2026. Скидки на GLM-5.4 на странице нет.
+- **[S22] MiniMax M Plan: Off-Peak Usage 50% Off.** https://platform.minimax.io/docs/m-plan/off-peak-offer
+  «50% off token usage», счёт по 0,5 ставки; ежедневно 23:00–09:00 UTC+8; все языковые модели текущего плана; M Plan и Token Plan; «available only in MiniMax Code»; конец обещают объявить отдельно.
+- **[S23] MiniMax M Plan: FAQ и страница M4.** https://platform.minimax.io/docs/m-plan/faq · https://code.minimax.io/tools/minimax-m4
+  Множители моделей не опубликованы: «M4 uses up your quota faster». «M4 Launch Offer» — цена плана от $22 в месяц, без размера скидки и дат.
+- **[S24] Трекеры промо (сторонние, не первоисточник).** https://aipromonow.com/en/deals/zcode · https://aipromonow.com/en/deals/minimax
+  Раздачи токенов стартового плана ZCode (Flash, выходные раздачи GLM-5.4 — закончились); подтверждают внепиковую половину MiniMax Code. Акции сторонних площадок (Qoder, OpenRouter) к нашим подпискам не относятся.
 
 ## Что осталось непроверенным
 
 - Страница OpenAI о дизайне харнесса для долгой разработки приложения не открылась; взята статья про harness engineering.
 - Полные тексты [S11], [S12], [S14] не читались, только аннотации; выводы из них — на уровне устройства, а не цифр.
 - Цифры tap — из одного репозитория и двух моделей на реальном времени; авторы не считают их причинным эффектом модели.
+- Скидка на GLM-5.4, о которой сказал владелец 2026-12-09, на официальной странице не найдена.
+- Внепиковая половина MiniMax: страница не уточняет, считается ли она для CLI `mcode exec`. Проверить по остатку квоты в приложении до и после ночного хода.
