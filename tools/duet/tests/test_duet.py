@@ -1283,6 +1283,86 @@ class Credits(Base):
         self.assertAlmostEqual(out["credits_fact"], 2.4, places=2)
         self.assertAlmostEqual(out["credits_policy"], 0.6, places=2)
 
+    def test_whatif_unknown_multipliers_are_not_summed(self):
+        """Политика на модель без множителей: итог «неизвестно», а не частичная сумма (D-006, F6)."""
+        run_dir = self.runs / "w-run2"
+        run_dir.mkdir()
+        rows = [{"n": 1, "seat": "A", "role": "second-independent", "model": "GLM-5.4",
+                 "t": self.ts(hour=15), "seconds": 1.0, "usage": dict(self.USAGE)},
+                {"n": 2, "seat": "B", "role": "second-independent", "model": "MiniMax-M4",
+                 "t": self.ts(hour=15), "seconds": 1.0, "usage": {"input": 1000, "cache": 0, "output": 50}}]
+        (run_dir / "ledger.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        seats = self.tmp / "w-seats2.json"
+        seats.write_text(json.dumps(self.CFG), encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            duet.main(["whatif", "--run", str(run_dir), "--seats", str(seats),
+                       "--policy", '{"A": "minimax/MiniMax-M4"}'])
+        out = json.loads(buf.getvalue())
+        self.assertIsNone(out["credits_policy"])          # ход A не пересчитан — частичная сумма молча не печатается
+        self.assertEqual(out["unknown_policy_rows"], 1)
+        self.assertIsNone(out["credits_fact"])            # ход B (MiniMax) не имеет множителей и в факте
+        self.assertEqual(out["unknown_fact_rows"], 1)
+
+
+class DryRunMore(Base):
+    """--dry-run на review/handoff/build: проверки не запускаются, ошибка дирижёра не маскируется (D-006, F1/F2)."""
+
+    def dry(self, fn, **kw):
+        run = duet.Run(self.spec, self.cfg, "test")
+        run.dry = True
+        return run, fn(run, **kw)
+
+    def test_review_runs_no_checks(self):
+        self.spec["checks"] = [{"id": "c", "cmd": "exit 1", "expect_exit": 0}]  # упала бы, будь запущена
+        run, res = self.dry(duet.exchange_review, author="A", critic="B", artifact=str(self.art), delta=None)
+        self.assertEqual(json.loads((run.dir / "checks.json").read_text(encoding="utf-8")), [])
+        self.assertEqual(res["status"], "approve")  # заглушка-вердикт approve: находок с якорями нет
+        self.assertEqual(len(run.plan), 1)
+
+    def test_handoff_runs_no_checks_and_still_flags_memory(self):
+        shared = self.git_repo(at=self.tmp / "shared-wt")
+        old = duet.Run.worktree
+        duet.Run.worktree = lambda self_, key: shared  # без настоящего git worktree, как в Handoff
+        self.addCleanup(setattr, duet.Run, "worktree", old)
+        self.spec["checks"] = [{"id": "c", "cmd": "exit 1", "expect_exit": 0}]
+        (shared / "duet" / "memory").mkdir(parents=True, exist_ok=True)
+        (shared / "duet" / "memory" / "proj.md").write_text("запись без якоря\n", encoding="utf-8")
+        run = duet.Run(self.spec, self.cfg, "test")
+        run.dry = True
+        res = duet.exchange_handoff(run, "A", "B", None)
+        self.assertEqual(json.loads((run.dir / "checks.json").read_text(encoding="utf-8")), [])
+        self.assertIn("memory_unanchored", res)  # память проверяет код дирижёра, не место: работает и в dry-run
+        self.assertEqual(len(run.plan), 2)
+
+    def test_build_runs_no_checks(self):
+        repo = self.git_repo()
+        self.spec["checks"] = [{"id": "c", "cmd": "exit 1", "expect_exit": 0}]
+        run = duet.Run(self.spec, self.cfg, "test")
+        run.dry = True
+        res = duet.exchange_build(run, "A", "задание", fix_cap=1, worktree=repo)
+        self.assertEqual(res["status"], "unverified")  # проверок в dry-run нет — статус не «done»
+        self.assertEqual(json.loads((run.dir / "checks.json").read_text(encoding="utf-8")), [])
+        self.assertEqual(len(run.plan), 1)
+
+    def test_budget_overflow_warns(self):
+        self.spec["budget"]["max_tokens"] = 100
+        spec, cfg, q = self.files()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q, "--dry-run"])
+        self.assertEqual(rc, 0)
+        self.assertIn("вне бюджета", buf.getvalue())
+
+    def test_conductor_error_is_not_masked(self):
+        spec, cfg, _ = self.files()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["build", "--spec", spec, "--seats", cfg, "--driver", "A",
+                            "--task", str(self.tmp / "nope.md"), "--worktree", str(self.tmp / "w"), "--dry-run"])
+        self.assertEqual(rc, 2)  # dry-run не превращает ошибку дирижёра в «успешную оценку»
+        self.assertIn("Статус: conductor:error", buf.getvalue())
+
 
 class Quota(Base):
     """Снимок duet/quota.json показывается в отчёте; просроченный — с предупреждением."""
@@ -1327,9 +1407,11 @@ class Memory(Base):
             "| 2026-12-11 | zcode | кэш привязан к хешу промпта | tools/x.py:2 |\n"
             "| 2026-12-11 | zcode | якорь за пределом файла | tools/x.py:99 |\n"
             "| 2026-12-11 | zcode | ссылка на несуществующий файл | tools/none.py:1 |\n"
-            "2026-12-11 · zcode · строка совсем без якоря\n", encoding="utf-8")
+            "2026-12-11 · zcode · строка совсем без якоря\n"
+            "| 2026-12-11 | zcode | запись с датой и без якоря |\n", encoding="utf-8")
         self.assertEqual(duet.memory_findings(root, ["duet/memory/proj.md"]),
-                         ["duet/memory/proj.md:6", "duet/memory/proj.md:7", "duet/memory/proj.md:8"])
+                         ["duet/memory/proj.md:6", "duet/memory/proj.md:7", "duet/memory/proj.md:8",
+                          "duet/memory/proj.md:9"])
         self.assertEqual(duet.memory_findings(root, ["duet/roles/rebuttal.md"]), [])  # не память — не смотрим
 
     def test_build_reports_unanchored(self):

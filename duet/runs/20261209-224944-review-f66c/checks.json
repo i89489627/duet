@@ -1,9 +1,0 @@
-[
- {
-  "id": "tests",
-  "ok": true,
-  "exit": 0,
-  "seconds": 31.4,
-  "tail": "duet-test-6ob1ez3e\\runs\\20261209-225005-review-f246\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-6ob1ez3e\\runs\\20261209-225005-review-f246\r\nОстанов: completed\r\nХодов: 1 (из кэша: 1) · потрачено: 705 токенов\r\nСтатус: approve\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-1f__1nzr\\runs\\20261209-225006-second-6ed9\r\nОстанов: awaiting_manual\r\nХодов: 1 (из кэша: 0) · потрачено: 120 токенов\r\nСтатус: awaiting_manual\r\nпринято: 002-B-second-independent. Продолжите: python tools/duet/duet.py resume --run C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-1f__1nzr\\runs\\20261209-225006-second-6ed9\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-0zr801eu\\runs\\20261209-225006-debate-8372\r\nОстанов: awaiting_manual\r\nХодов: 1 (из кэша: 0) · потрачено: 120 токенов\r\nСтатус: awaiting_manual\r\nпринято: 002-B-second-independent. Продолжите: python tools/duet/duet.py resume --run C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-0zr801eu\\runs\\20261209-225006-debate-8372\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-0zr801eu\\runs\\20261209-225006-debate-8372\r\nОстанов: budget:tokens\r\nХодов: 2 (из кэша: 2) · потрачено: 302120 токенов\r\nСтатус: budget:tokens\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-9cgzthbk\\runs\\20261209-225008-second-6adc\r\nОстанов: completed\r\nХодов: 0 (из кэша: 0) · потрачено: 0 токенов\r\nСтатус: conductor:error\r\n...............................................................\r\n----------------------------------------------------------------------\r\nRan 63 tests in 30.942s\r\n\r\nOK\r\n"
- }
-]

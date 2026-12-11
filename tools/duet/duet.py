@@ -407,23 +407,25 @@ def build_prompt(role_file, brief, inputs, schema, tail=""):
     return "\n".join(parts)
 
 
-def stub_answer(schema):
+def stub_answer(schema, salt=""):
     """Заглушка ответа места для --dry-run: минимальный объект по обязательным полям
     схемы. Нужен только чтобы обмен дошёл до всех ходов и каждый промпт был оценён
-    целиком; содержательного смысла не несёт и в кэш не попадает."""
+    целиком; содержательного смысла не несёт и в кэш не попадает. Соль различает ходы:
+    штурм должен дойти до красной команды, а не оборваться на пустых массивах (D-006, F4)."""
     t = schema.get("type")
     if t == "object":
         req = schema.get("required", [])
-        return {k: stub_answer(sub) for k, sub in schema.get("properties", {}).items() if k in req}
+        return {k: stub_answer(sub, salt) for k, sub in schema.get("properties", {}).items() if k in req}
     if t == "array":
-        return []
+        items = schema.get("items", {})
+        return [stub_answer(items, salt), stub_answer(items, salt + "б")]
     if t == "number":
         return 1
     if t == "boolean":
         return True
     if t == "string" and "enum" in schema:
         return schema["enum"][0]
-    return "(dry-run заглушка)"
+    return f"(dry-run заглушка {salt})"
 
 
 def spec_context(spec, per_file=20000, total=60000, root=None):
@@ -470,6 +472,8 @@ def run_checks(spec, root=None):
             out = (p.stdout + p.stderr).decode("utf-8", errors="replace")
         except subprocess.TimeoutExpired:
             rc, out = 124, "превышено время проверки"
+        except OSError as e:  # нет cwd (например, worktree не создан в dry-run) — известное состояние
+            rc, out = 127, f"проверка не выполнена: {e}"
         ok = rc == c.get("expect_exit", 0)
         if "expect_regex" in c:
             found = re.search(c["expect_regex"], out, re.M) is not None
@@ -495,8 +499,8 @@ def memory_findings(root, changed):
             s = line.strip()
             if not s or s.startswith("#") or re.fullmatch(r"[|\-:\s]+", s):
                 continue  # заголовки и разделители таблиц — оформление, не записи
-            if "|" in s and not ANCHOR_IN_TEXT.search(s):
-                continue  # шапка таблицы: строка-запись в таблице всегда несёт якорь
+            if "|" in s and not ANCHOR_IN_TEXT.search(s) and not re.search(r"\d{4}-\d{2}-\d{2}", s):
+                continue  # шапка таблицы; строка с датой — это запись, якорь для неё обязателен (D-006, F3)
             if not any(anchor_ok(a, root) for a in ANCHOR_IN_TEXT.findall(s)):
                 bad.append(f"{rel}:{i}")
     return bad
@@ -903,7 +907,7 @@ class Run:
                    "floor": int(est_in * 1.3) + seat.get("step_tokens", 6000)}
             self.calls.append(rec)
             self.plan.append(rec)
-            return stub_answer(schema)
+            return stub_answer(schema, salt=str(n))
         stamp = None if write else self.stamp()
         saved, copied = self.cached_answer(seat_name, role_id, sig, model, write, cache)
         if saved is not None:  # ответ уже есть: повтор не тратит квоту
@@ -1122,7 +1126,7 @@ def exchange_handoff(run, src, dst, artifact):
     if second is None:
         return finish(run, "Эстафета", {"status": run.stop_reason, "from": src, "to": dst, "worktree": str(wt)})
     # оба хода писали файлы: done только по свидетельствам, как в сборке
-    checks = run_checks(run.spec, wt)
+    checks = [] if run.dry else run_checks(run.spec, wt)  # в dry-run проверки не запускаются
     (run.dir / "checks.json").write_text(dumps(checks), encoding="utf-8")
     changed = git_changed(wt)
     mem = memory_findings(wt, changed)
@@ -1149,7 +1153,8 @@ def exchange_review(run, author, critic, artifact, delta):
     if own_tree and not given:
         root = run.worktree(critic)  # без --root критик читает зафиксированный HEAD в своём дереве
     checks = recorded(run.dir / "checks.json") if run.resumed else None
-    checks = checks or run_checks(spec, root)
+    if checks is None:
+        checks = [] if run.dry else run_checks(spec, root)  # в dry-run проверки не запускаются: это вызовы вовне
     (run.dir / "checks.json").write_text(dumps(checks), encoding="utf-8")
     base = {"author": author, "critic": critic, "artifact": artifact or f"artifact_files: {len(files)} шт."}
     red = [c["id"] for c in checks if not c["ok"]]
@@ -1366,7 +1371,10 @@ def exchange_brainstorm(run, topic, top):
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
                     per[c].append(float(v))
         if not any(per.values()):
-            continue
+            if not run.dry:
+                continue
+            per = {c: [1.0] for c in crit}  # в dry-run id вариантов в заглушках не совпадают: оценка по умолчанию,
+            # чтобы план дошёл до красной команды, а не оборвался на пустом ранжировании (D-006, F4)
         totals = [sum(v) / len(v) for v in per.values() if v]
         spread = max((max(v) - min(v) for v in per.values() if v), default=0.0)
         ranked.append({"id": opt["id"], "title": opt["title"], "idea": opt["idea"], "sources": opt["sources"],
@@ -1444,7 +1452,7 @@ def exchange_build(run, driver, brief, fix_cap, worktree=None, fix_from=None):
         per = run.dir / "checks" / f"{attempts}.json"
         checks = recorded(per) if run.calls[-1].get("replay") else None  # повтор из кэша — проверки не повторяют
         if checks is None:
-            checks = run_checks(run.spec, root)
+            checks = [] if run.dry else run_checks(run.spec, root)  # в dry-run проверки не запускаются
             per.parent.mkdir(exist_ok=True)
             per.write_text(dumps(checks), encoding="utf-8")
         (run.dir / "checks.json").write_text(dumps(checks), encoding="utf-8")
@@ -1523,6 +1531,7 @@ def whatif_report(run_dir, policy=None, cfg=None):
     cfg = cfg or read_json(HERE / "seats.json") or {}
     pol = policy or {}
     rows, fact, alt, known = [], 0.0, 0.0, False
+    unk_fact, unk_pol = 0, 0  # ходы без множителей: итог без них был бы несравним с фактом (D-006, F6)
     for c in live(read_ledger(d / "ledger.jsonl")):
         u = c.get("usage") or dict(ZERO)
         seat = c.get("seat")
@@ -1532,18 +1541,25 @@ def whatif_report(run_dir, policy=None, cfg=None):
         known = known or cr0 is not None
         if cr0 is not None:
             fact += cr0
+        else:
+            unk_fact += 1
         if cr1 is not None:
             alt += cr1
+        elif pol.get(seat):
+            unk_pol += 1
         rows.append({"n": c.get("n"), "seat": seat, "role": c.get("role"), "model": c.get("model"),
                      **({"policy_model": eff} if pol.get(seat) else {}),
                      "input": u.get("input"), "cache": u.get("cache"), "output": u.get("output"),
                      "credits": round(cr0, 3) if cr0 is not None else None,
                      "credits_policy": round(cr1, 3) if cr1 is not None else None})
     print(dumps({"run": d.name, "policy": pol or None,
-                 "credits_fact": round(fact, 2) if known else None,
-                 "credits_policy": round(alt, 2) if known else None, "rows": rows,
-                 "note": "кредиты считаются только для моделей с множителями в seats.cost; "
-                         "пересчёт отвечает на вопрос цены, качество при другой модели неизвестно"}))
+                 "credits_fact": round(fact, 2) if known and not unk_fact else None,
+                 "credits_policy": round(alt, 2) if known and not unk_pol else None,
+                 "unknown_fact_rows": unk_fact or None, "unknown_policy_rows": unk_pol or None,
+                 "rows": rows,
+                 "note": "кредиты считаются только для моделей с множителями в seats.cost; пока есть ходы "
+                         "без множителей, итог «неизвестно», а не частичная сумма; пересчёт отвечает на вопрос "
+                         "цены, качество при другой модели неизвестно"}))
 
 
 def build_parser():
@@ -1680,19 +1696,31 @@ def main(argv=None):
     except Exception as e:  # дирижёр обязан оставить запуск в известном состоянии
         result = finish(run, TITLES.get(a.cmd, a.cmd),
                         {"status": "conductor:error", "error": f"{type(e).__name__}: {e}"[:600]})
-    if run.dry:
+    if run.dry and result.get("status") != "conductor:error":
         result = dict(result, status="dry_run", turns=len(run.plan))
+        b = run.spec.get("budget", {})
+        if run.plan:
+            floors = run.spent() + run.replayed() + sum(c["floor"] for c in run.plan)
+            over = []
+            if len(run.calls) > b.get("max_calls", 8):
+                over.append(f"вызовов {len(run.calls)} при max_calls={b.get('max_calls')}")
+            if floors > b.get("max_tokens", 400000):
+                over.append(f"нижняя граница {floors} токенов при max_tokens={b.get('max_tokens')}")
+            if over:
+                result["over_budget"] = "; ".join(over)
     cached = sum(1 for c in run.calls if c.get("replay"))
     used = "; ".join(f"{seat} → {', '.join(sorted(d['models']))}" for seat, d in run.summary()["per_seat"].items())
     print(f"Запуск: {run.dir}\nОстанов: {result['stop']}\nХодов: {len(run.calls)} (из кэша: {cached}) · "
           f"потрачено: {run.spent()} токенов" + (f"\nМодели: {used}" if used else "") + f"\nСтатус: {result['status']}")
-    if run.dry:
+    if run.dry and result.get("status") == "dry_run":
         for c in run.plan:
             cr = credits_for(run.cfg, c["model"], c["t"], c["usage"])
             print(f"  ход {c['n']}: {c['seat']} · {c['role']} · {c['model']} · вход ≈{c['usage']['input']}, "
                   f"нижняя граница ≈{c['floor']} токенов"
                   + (f", кредиты ≈{cr:.2f}" if cr is not None else ", кредиты неизвестны"))
-    return 0 if result["status"] in OK or run.dry else 2
+        if result.get("over_budget"):
+            print(f"  внимание: план вне бюджета spec — {result['over_budget']}")
+    return 0 if result["status"] in OK or result.get("status") == "dry_run" else 2
 
 
 if __name__ == "__main__":

@@ -1,9 +1,0 @@
-[
- {
-  "id": "tests",
-  "ok": true,
-  "exit": 0,
-  "seconds": 16.4,
-  "tail": "ing_manual\r\nХодов: 1 (из кэша: 0) · потрачено: 120 токенов\r\nСтатус: awaiting_manual\r\nпринято: 002-B-second-independent. Продолжите: python tools/duet/duet.py resume --run C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-szkfdwm0\\runs\\20261209-221130-second-eef5\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-szkfdwm0\\runs\\20261209-221130-second-eef5\r\nОстанов: completed\r\nХодов: 2 (из кэша: 2) · потрачено: 685 токенов\r\nСтатус: done\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-1ianrthy\\runs\\20261209-221130-second-c2fb\r\nОстанов: awaiting_manual\r\nХодов: 1 (из кэша: 0) · потрачено: 120 токенов\r\nСтатус: awaiting_manual\r\nпринято: 002-B-second-independent. Продолжите: python tools/duet/duet.py resume --run C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-1ianrthy\\runs\\20261209-221130-second-c2fb\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-8pk9hbz_\\runs\\20261209-221130-debate-2626\r\nОстанов: awaiting_manual\r\nХодов: 1 (из кэша: 0) · потрачено: 120 токенов\r\nСтатус: awaiting_manual\r\nпринято: 002-B-second-independent. Продолжите: python tools/duet/duet.py resume --run C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-8pk9hbz_\\runs\\20261209-221130-debate-2626\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-8pk9hbz_\\runs\\20261209-221130-debate-2626\r\nОстанов: budget:tokens\r\nХодов: 2 (из кэша: 2) · потрачено: 302120 токенов\r\nСтатус: budget:tokens\r\n...............................................\r\n----------------------------------------------------------------------\r\nRan 47 tests in 16.192s\r\n\r\nOK\r\n"
- }
-]
