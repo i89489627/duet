@@ -1,0 +1,11 @@
+{
+ "argv": [
+  "review",
+  "--spec",
+  "duet/specs/D-003-mcode-review.json",
+  "--author",
+  "zcode",
+  "--critic",
+  "mcode"
+ ]
+}

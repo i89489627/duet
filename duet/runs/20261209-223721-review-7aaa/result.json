@@ -1,0 +1,5 @@
+{
+ "status": "conductor:error",
+ "error": "RuntimeError: не удалось создать worktree: Preparing worktree (new branch 'duet/20261209-223721-review-7aaa/mcode')\nfatal: cannot lock ref 'refs/heads/duet/20261209-223721-review-7aaa/mcode': 'refs/heads/duet' exists; cannot create 'refs/heads/duet/20261209-223721-review-7aaa/mcode'",
+ "stop": "completed"
+}
