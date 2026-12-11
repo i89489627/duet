@@ -13,11 +13,13 @@
   debate      --spec S --topic FILE
   brainstorm  --spec S --topic FILE [--top N]
   build       --spec S --driver A --task FILE [--worktree PATH] [--fix-cap N] [--fix-from RUN]
-У каждого обмена есть --fresh: не брать ответы прошлых запусков.
+У каждого обмена есть --fresh: не брать ответы прошлых запусков. Есть и --dry-run:
+оценить план ходов (место, роль, модель, оценка входа и кредитов) без вызова мест.
 Служебные:
   submit      --run DIR --step N --file ANSWER.json [--usage-in N --usage-out N]
   resume      --run DIR
   report      --run DIR
+  whatif      --run DIR [--policy JSON]  пересчёт стоимости по журналу при другой раскладке
 
 Каждый ход кэшируется по хешу промпта. resume повторяет пройденные ходы из кэша.
 Новый запуск берёт ответы прошлого только для ходов без записи, с той же моделью
@@ -46,10 +48,11 @@ TAIL = ("Условия завершения: это твой единствен
         "Не предлагай продолжить диалог и не задавай вопросов вне поля questions.")
 # Роли, которым разрешено менять файлы; остальные ходят в профиле «только чтение».
 WRITE_ROLES = {"driver-build.md", "handoff-produce.md", "handoff-continue.md"}
-# Роли, которым хватает дешёвой модели.
-MECHANIC_ROLES = {"score-options.md"}
-# Роли, где цена пропуска выше всего: им дают сильную модель места, если она доступна.
-STRONG_ROLES = {"second-review.md", "redteam.md"}
+# Классы ролей по умолчанию. Переопределяются ключом role_classes в seats.json, чтобы
+# новая роль не требовала правки дирижёра; спецификация может добавить роль в strong
+# на один запуск ключом strong_roles.
+DEFAULT_ROLE_CLASSES = {"mechanic": {"score-options.md"},    # дешёвой модели хватает
+                        "strong": {"second-review.md", "redteam.md"}}  # цена пропуска выше всего
 # Что исполнитель не вправе менять: дирижёр, правила и сами проверки.
 PROTECTED = ("tools/duet/", "duet/roles/", "duet/protocol/", "duet/specs/")
 # Пространство имён веток дирижёра. Не «duet»: в репозитории владельца так называется
@@ -335,6 +338,22 @@ def expand(argv, mapping):
     return out
 
 
+def seat_argv(seat, role, write):
+    """Команда места для роли и с вырезанным --advisor там, где место просит его не
+    включать: advisor тратит квоту сильной модели даже на механической роли."""
+    argv = list(seat.get("cmd_write" if write else "cmd_read") or seat["cmd"])
+    if role in (seat.get("advisor_off_roles") or ()):
+        pruned, i = [], 0
+        while i < len(argv):
+            if argv[i] == "--advisor" and i + 1 < len(argv) and argv[i + 1] == "{advisor}":
+                i += 2  # флаг и плейсхолдер уходят парой
+                continue
+            pruned.append(argv[i])
+            i += 1
+        argv = pruned
+    return argv
+
+
 def norm_usage(u):
     def pick(*keys):
         return next((u[k] for k in keys if isinstance(u.get(k), (int, float))), 0)
@@ -388,6 +407,25 @@ def build_prompt(role_file, brief, inputs, schema, tail=""):
     return "\n".join(parts)
 
 
+def stub_answer(schema):
+    """Заглушка ответа места для --dry-run: минимальный объект по обязательным полям
+    схемы. Нужен только чтобы обмен дошёл до всех ходов и каждый промпт был оценён
+    целиком; содержательного смысла не несёт и в кэш не попадает."""
+    t = schema.get("type")
+    if t == "object":
+        req = schema.get("required", [])
+        return {k: stub_answer(sub) for k, sub in schema.get("properties", {}).items() if k in req}
+    if t == "array":
+        return []
+    if t == "number":
+        return 1
+    if t == "boolean":
+        return True
+    if t == "string" and "enum" in schema:
+        return schema["enum"][0]
+    return "(dry-run заглушка)"
+
+
 def spec_context(spec, per_file=20000, total=60000, root=None):
     """Цель, требования, ограничения и файлы контекста из spec. Файл ищется сперва
     в дереве под ревью, затем в корне репозитория."""
@@ -439,6 +477,29 @@ def run_checks(spec, root=None):
         res.append({"id": c["id"], "ok": ok, "exit": rc, "seconds": round(time.time() - t0, 1),
                     "tail": scrub(out[-1500:])[0]})
     return res
+
+
+def memory_findings(root, changed):
+    """Записи общей памяти (duet/memory/*.md), затронутые за ход: у каждой строки должна
+    быть ссылка `путь:строка` на существующий файл и строку. Запись без якоря не
+    подтверждена: она не блокирует работу, но видна в результате и во флагах отчёта."""
+    bad = []
+    for f in sorted(changed or []):
+        rel = str(f).replace("\\", "/")
+        if not rel.startswith("duet/memory/") or not rel.endswith(".md"):
+            continue
+        p = Path(root) / rel
+        if not p.is_file():
+            continue
+        for i, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            s = line.strip()
+            if not s or s.startswith("#") or re.fullmatch(r"[|\-:\s]+", s):
+                continue  # заголовки и разделители таблиц — оформление, не записи
+            if "|" in s and not ANCHOR_IN_TEXT.search(s):
+                continue  # шапка таблицы: строка-запись в таблице всегда несёт якорь
+            if not any(anchor_ok(a, root) for a in ANCHOR_IN_TEXT.findall(s)):
+                bad.append(f"{rel}:{i}")
+    return bad
 
 
 def git_out(*args, cwd):
@@ -578,13 +639,15 @@ def in_window(rule, tz_offset, now=None):
     return a <= mins < b if a <= b else mins >= a or mins < b
 
 
-def pick_model(seat, role, now=None, strong=()):
+def pick_model(seat, role, now=None, strong=(), classes=None):
     """Модель для роли. Механике хватает дешёвой; критике и красной команде даётся сильная,
     если место разрешает её сейчас: strong_when «offpeak» — только в окно скидки места.
-    strong — роли, которым это назначила спецификация запуска (например, исследование)."""
+    strong — роли, которым это назначила спецификация запуска (например, исследование).
+    classes — раскладка ролей по классам: ключ role_classes из seats.json или умолчание."""
     models = seat.get("models", {})
-    kind = ("mechanic" if role in MECHANIC_ROLES else
-            "strong" if role in STRONG_ROLES | set(strong) else "reason")
+    classes = classes or DEFAULT_ROLE_CLASSES
+    kind = ("mechanic" if role in classes.get("mechanic", ()) else
+            "strong" if role in set(classes.get("strong", ())) | set(strong) else "reason")
     if kind == "strong" and seat.get("strong_when") == "offpeak" and not (
             seat.get("offpeak") and in_window(seat["offpeak"], seat.get("tz", 8), now)):
         kind = "reason"
@@ -595,27 +658,34 @@ def dumps(obj):
     return json.dumps(obj, ensure_ascii=False, indent=1)
 
 
-def estimate_credits(cfg, calls):
-    """Оценка в «кредитах» плана: (in*ki + cache*kc + out*ko)/10000, если для модели
-    заданы множители в seats.cost (ключ — подстрока имени модели). Учитывает промо:
-    множители с promo_until действуют до этой даты, после берутся из after; вне окна
-    cost._offpeak.outside действует ставка rate. None, если ни у одной модели нет множителей."""
+def credits_for(cfg, model, t, usage):
+    """Кредиты одного хода: (in*ki + cache*kc + out*ko)/10000, если для модели заданы
+    множители в seats.cost (ключ — подстрока имени модели). Учитывает промо: множители
+    с promo_until действуют до этой даты, после берутся из after; вне окна
+    cost._offpeak.outside действует ставка rate. None, если множителей нет."""
     table = cfg.get("cost", {})
     off = table.get("_offpeak") or {}
+    name = (model or "").lower()
+    rule = next((v for k, v in table.items() if not k.startswith("_") and k.lower() in name), None)
+    if not rule:
+        return None
+    t = t or time.time()
+    day = datetime.datetime.fromtimestamp(t, datetime.timezone.utc).date().isoformat()
+    if rule.get("promo_until") and day > rule["promo_until"]:
+        rule = rule["after"]
+    rate = off.get("rate", 1.0) if off and not in_window(off["outside"], off.get("tz", 8), t) else 1.0
+    return rate * (usage["input"] * rule.get("input", 0) + usage["cache"] * rule.get("cache", 0)
+                   + usage["output"] * rule.get("output", 0)) / 10000
+
+
+def estimate_credits(cfg, calls):
+    """Оценка в «кредитах» плана по всем ходам. None, если ни у одной модели нет множителей."""
     total, known = 0.0, False
     for c in calls:
-        name = (c.get("model") or "").lower()
-        rule = next((v for k, v in table.items() if not k.startswith("_") and k.lower() in name), None)
-        if not rule:
-            continue
-        t = c.get("t") or time.time()
-        day = datetime.datetime.fromtimestamp(t, datetime.timezone.utc).date().isoformat()
-        if rule.get("promo_until") and day > rule["promo_until"]:
-            rule = rule["after"]
-        rate = off.get("rate", 1.0) if off and not in_window(off["outside"], off.get("tz", 8), t) else 1.0
-        known = True
-        total += rate * (c["usage"]["input"] * rule.get("input", 0) + c["usage"]["cache"] * rule.get("cache", 0)
-                         + c["usage"]["output"] * rule.get("output", 0)) / 10000
+        cr = credits_for(cfg, c.get("model"), c.get("t"), c["usage"])
+        if cr is not None:
+            known = True
+            total += cr
     return round(total, 2) if known else None
 
 
@@ -666,12 +736,18 @@ class Run:
         self.review_root = Path(spec.get("review_root", ROOT))
         self.flags = set()
         self.fresh = False  # --fresh: ответы прошлых запусков не берутся
+        self.dry = False    # --dry-run: ходы оцениваются, места не вызываются, журнал не пишется
+        self.plan = []      # ходы, оценённые в dry-run: место, роль, модель, оценка входа
         self.resumed = False  # запуск продолжен из своего каталога
         self.started = time.time()  # модели выбираются на этот момент: закрытие окна скидки не меняет модель посреди запуска
         self._stamp, self._stamp_done = None, False
 
     # изоляция
     def worktree(self, key):
+        if self.dry:  # оценка хода не создаёт деревьев: путь известен, git не трогается
+            self.wt[key] = self.wt.get(key) or ROOT.parent / f"{ROOT.name}-wt" / key / self.id
+            self.branches.setdefault(key, f"{BRANCH_PREFIX}/{self.id}/{key}")
+            return self.wt[key]
         if key not in self.wt:
             path = ROOT.parent / f"{ROOT.name}-wt" / key / self.id
             branch = f"{BRANCH_PREFIX}/{self.id}/{key}"
@@ -796,7 +872,6 @@ class Run:
         seat = self.cfg["seats"][seat_name]
         role = Path(role_file).name
         write = role in WRITE_ROLES
-        cmd = seat.get("cmd_write" if write else "cmd_read") or seat["cmd"]
         cwd = self.wt.get(seat_name)
         # место без режима «только чтение» изолируется на любую роль: иначе читающий ход шёл бы в дереве владельца
         if cwd is None and seat.get("isolated", True) and (write or needs_tree or not seat.get("readonly_mode", True)):
@@ -804,7 +879,8 @@ class Run:
         cwd = cwd or Path(seat.get("cwd", ROOT))
         if write:  # ручному месту каталог известен только из промпта
             tail = (tail or TAIL) + "\n\n" + WRITE_RULES + f"\n\nРабочий каталог: `{cwd}`. Файлы меняй только в нём."
-        model = pick_model(seat, role, now=self.started, strong=self.spec.get("strong_roles", ()))
+        model = pick_model(seat, role, now=self.started, strong=self.spec.get("strong_roles", ()),
+                           classes=self.cfg.get("role_classes"))
         prompt, hits = scrub(build_prompt(role, brief, inputs, schema, tail))
         masked = bool(hits)
         if masked:
@@ -818,6 +894,16 @@ class Run:
         sfile = self.dir / "prompts" / f"{stem}.schema.json"
         cache = self.dir / "outputs" / f"{stem}.json"
         base = {"n": n, "seat": seat_name, "role": Path(role).stem, "prompt": pfile.name}
+        if self.dry:  # оценка без вызова места: в кэш и журнал не пишется, квоту не тратит
+            est_in = int(len(prompt) * seat.get("chars_per_token", CHARS_PER_TOKEN)) \
+                + seat.get("session_overhead", 16000 if seat.get("usage_json") else 0)
+            rec = {**base, "model": model, "model_cfg": model, "status": "dry", "t": time.time(),
+                   "seconds": 0, "usage": {"input": est_in, "output": seat.get("est_output_tokens", 4000),
+                                           "cache": 0}, "dry": True,
+                   "floor": int(est_in * 1.3) + seat.get("step_tokens", 6000)}
+            self.calls.append(rec)
+            self.plan.append(rec)
+            return stub_answer(schema)
         stamp = None if write else self.stamp()
         saved, copied = self.cached_answer(seat_name, role_id, sig, model, write, cache)
         if saved is not None:  # ответ уже есть: повтор не тратит квоту
@@ -843,7 +929,7 @@ class Run:
         pfile.write_text(prompt, encoding="utf-8")
         sfile.write_text(json.dumps(schema, ensure_ascii=False, indent=1), encoding="utf-8")
         resume = stage == "resume" and seat_name in self.sessions
-        argv = expand(cmd, {
+        argv = expand(seat_argv(seat, role, write), {
             "cwd": str(cwd), "prompt_file": str(pfile), "schema": str(sfile),
             "max_steps": str(seat.get(f"max_steps_{Path(role).stem}")  # роли можно дать свой лимит шагов
                              or seat.get("max_steps_write" if write else "max_steps_read", seat.get("max_steps", 6))),
@@ -965,10 +1051,20 @@ class Run:
                 "seconds": round(self.elapsed(), 1), "per_seat": per, "flags": sorted(self.flags)}
 
 
+def quota_snapshot():
+    """Снимок остатков квот из duet/quota.json. Остатки окон приложений дирижёр не видит:
+    их вписывает человек перед прогоном, дирижёр показывает их в отчёте. None, если
+    файла нет или он не читается."""
+    q = read_json(ROOT / "duet" / "quota.json")
+    return q if q and isinstance(q.get("seats"), dict) else None
+
+
 def render_report(run, title, result):
     s = run.summary()
+    dry = any(c.get("dry") for c in run.calls)
     lines = [f"# {title}", "", f"Запуск: `{run.id}` · останов: **{s['stop']}** · статус: {result.get('status')}", "",
-             "Токены в таблице — за обмен целиком, включая ходы, взятые из кэша.", "",
+             "Токены в таблице — за обмен целиком, включая ходы, взятые из кэша." +
+             (" Это dry-run: цифры — оценки, места не вызывались." if dry else ""), "",
              "| Место | Модель | Вызовов | Вход | Кэш | Выход |", "| --- | --- | ---: | ---: | ---: | ---: |"]
     for seat, d in s["per_seat"].items():  # модель видна человеку без чтения журнала
         lines.append(f"| {seat} | {', '.join(sorted(d['models']))} | {d['calls']} | {d['input']} | {d['cache']} | "
@@ -980,6 +1076,19 @@ def render_report(run, title, result):
         lines += [f"Оценка кредитов плана за обмен: {est} (только для моделей с заданными множителями)", ""]
     if s["flags"]:
         lines += ["Флаги: " + ", ".join(s["flags"]), ""]
+    q = quota_snapshot()
+    if q:
+        stale = ""
+        if q.get("as_of"):
+            try:
+                age = time.time() - datetime.datetime.fromisoformat(str(q["as_of"])).timestamp()
+                stale = " — снимку больше суток, сверь остатки в приложениях" if age > 24 * 3600 else ""
+            except ValueError:
+                stale = " — as_of не разобран"
+        lines += ["Снимок квот (duet/quota.json" + (f", на {q['as_of']}" if q.get("as_of") else "") + f"){stale}:", ""]
+        lines += [f"- {seat}: " + ", ".join(f"{k}={v}" for k, v in sorted(m.items()))
+                  for seat, m in q["seats"].items() if isinstance(m, dict)]
+        lines += [""]
     lines += [f"- {k}: {v}" for k, v in result.items() if not isinstance(v, (dict, list)) and k != "status"]
     return "\n".join(lines) + "\n"
 
@@ -1016,10 +1125,14 @@ def exchange_handoff(run, src, dst, artifact):
     checks = run_checks(run.spec, wt)
     (run.dir / "checks.json").write_text(dumps(checks), encoding="utf-8")
     changed = git_changed(wt)
+    mem = memory_findings(wt, changed)
+    if mem:
+        run.flags.add("memory_unanchored")
     return finish(run, "Эстафета", {"status": verdict(checks, changed, tampering(run.spec, changed)),
                                     "from": src, "to": dst, "worktree": str(wt), "branch": run.branches.get("task"),
                                     "changed": len(changed) if changed is not None else None,
                                     "checks_tampered": tampering(run.spec, changed),
+                                    **({"memory_unanchored": mem} if mem else {}),
                                     "summary": second.get("summary", "")})
 
 
@@ -1336,6 +1449,9 @@ def exchange_build(run, driver, brief, fix_cap, worktree=None, fix_from=None):
             per.write_text(dumps(checks), encoding="utf-8")
         (run.dir / "checks.json").write_text(dumps(checks), encoding="utf-8")
         changed = git_changed(root)
+        mem = memory_findings(root, changed)
+        if mem:
+            run.flags.add("memory_unanchored")
         status = verdict(checks, changed, tampering(run.spec, changed))
         if status == "rework" and attempts > fix_cap:
             status = "fix_cap"
@@ -1343,7 +1459,9 @@ def exchange_build(run, driver, brief, fix_cap, worktree=None, fix_from=None):
             return finish(run, "Сборка", {"status": status, "attempts": attempts, "worktree": str(root),
                                           "branch": run.branches.get(driver),
                                           "changed": len(changed) if changed is not None else None,
-                                          "checks_tampered": tampering(run.spec, changed), "summary": out.get("summary", "")})
+                                          "checks_tampered": tampering(run.spec, changed),
+                                          **({"memory_unanchored": mem} if mem else {}),
+                                          "summary": out.get("summary", "")})
 
 
 EXCHANGES = {"handoff": exchange_handoff, "review": exchange_review, "second": exchange_second,
@@ -1397,6 +1515,37 @@ def submit(run_dir, step, answer, usage_in=0, usage_out=0):
 # --- CLI -----------------------------------------------------------------
 
 
+def whatif_report(run_dir, policy=None, cfg=None):
+    """Пересчёт стоимости прошедшего запуска при другой раскладке моделей: журнал уже
+    оплачен, вызовов не нужно. Отвечает только на вопрос цены — качество при другой
+    модели неизвестно, поэтому whatif дополняет калибровку, а не заменяет её."""
+    d = Path(run_dir)
+    cfg = cfg or read_json(HERE / "seats.json") or {}
+    pol = policy or {}
+    rows, fact, alt, known = [], 0.0, 0.0, False
+    for c in live(read_ledger(d / "ledger.jsonl")):
+        u = c.get("usage") or dict(ZERO)
+        seat = c.get("seat")
+        eff = pol.get(seat) or c.get("model")  # политика меняет модель места целиком
+        cr0 = credits_for(cfg, c.get("model"), c.get("t"), u)
+        cr1 = credits_for(cfg, eff, c.get("t"), u)
+        known = known or cr0 is not None
+        if cr0 is not None:
+            fact += cr0
+        if cr1 is not None:
+            alt += cr1
+        rows.append({"n": c.get("n"), "seat": seat, "role": c.get("role"), "model": c.get("model"),
+                     **({"policy_model": eff} if pol.get(seat) else {}),
+                     "input": u.get("input"), "cache": u.get("cache"), "output": u.get("output"),
+                     "credits": round(cr0, 3) if cr0 is not None else None,
+                     "credits_policy": round(cr1, 3) if cr1 is not None else None})
+    print(dumps({"run": d.name, "policy": pol or None,
+                 "credits_fact": round(fact, 2) if known else None,
+                 "credits_policy": round(alt, 2) if known else None, "rows": rows,
+                 "note": "кредиты считаются только для моделей с множителями в seats.cost; "
+                         "пересчёт отвечает на вопрос цены, качество при другой модели неизвестно"}))
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="duet", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1406,6 +1555,8 @@ def build_parser():
         p.add_argument("--spec", required=True, help="файл спецификации запуска (JSON)")
         p.add_argument("--seats", default=str(HERE / "seats.json"), help="конфиг мест (JSON)")
         p.add_argument("--fresh", action="store_true", help="не брать ответы прошлых запусков: каждый ход заново")
+        p.add_argument("--dry-run", action="store_true",
+                       help="оценить ходы без вызова мест: план, модели, оценка входа и кредитов")
         if name == "handoff":
             p.add_argument("--from", dest="src", required=True)
             p.add_argument("--to", dest="dst", required=True)
@@ -1438,6 +1589,10 @@ def build_parser():
     p.add_argument("--run", required=True)
     p = sub.add_parser("report")
     p.add_argument("--run", required=True)
+    p = sub.add_parser("whatif", help="пересчёт стоимости прошедшего запуска при другой раскладке моделей")
+    p.add_argument("--run", required=True)
+    p.add_argument("--policy", help='JSON {"место": "модель"}, например {"zcode": "glm-5.3-flash"}')
+    p.add_argument("--seats", default=str(HERE / "seats.json"), help="конфиг мест с множителями seats.cost")
     return ap
 
 
@@ -1464,6 +1619,17 @@ def main(argv=None):
         stem = submit(a.run, a.step, a.file, a.usage_in, a.usage_out)
         print(f"принято: {stem}. Продолжите: python tools/duet/duet.py resume --run {a.run}")
         return 0
+    if a.cmd == "whatif":
+        pol = {}
+        if a.policy:
+            pol = json.loads(a.policy)
+            if not isinstance(pol, dict):
+                raise SystemExit('--policy: JSON-объект вида {"место": "модель"}')
+        cfg = read_json(a.seats)
+        if not cfg:
+            raise SystemExit(f"не читается конфиг мест: {a.seats}")
+        whatif_report(a.run, pol, cfg)
+        return 0
 
     resume_dir = None
     if a.cmd == "resume":
@@ -1487,6 +1653,7 @@ def main(argv=None):
     RUNS.mkdir(parents=True, exist_ok=True)
     run = Run.open(resume_dir, spec, cfg) if resume_dir else Run(spec, cfg, a.cmd, saved)
     run.fresh = bool(getattr(a, "fresh", False))
+    run.dry = bool(getattr(a, "dry_run", False))
     try:
         if a.cmd == "handoff":
             kw = {"src": a.src, "dst": a.dst, "artifact": a.artifact}
@@ -1513,11 +1680,19 @@ def main(argv=None):
     except Exception as e:  # дирижёр обязан оставить запуск в известном состоянии
         result = finish(run, TITLES.get(a.cmd, a.cmd),
                         {"status": "conductor:error", "error": f"{type(e).__name__}: {e}"[:600]})
+    if run.dry:
+        result = dict(result, status="dry_run", turns=len(run.plan))
     cached = sum(1 for c in run.calls if c.get("replay"))
     used = "; ".join(f"{seat} → {', '.join(sorted(d['models']))}" for seat, d in run.summary()["per_seat"].items())
     print(f"Запуск: {run.dir}\nОстанов: {result['stop']}\nХодов: {len(run.calls)} (из кэша: {cached}) · "
           f"потрачено: {run.spent()} токенов" + (f"\nМодели: {used}" if used else "") + f"\nСтатус: {result['status']}")
-    return 0 if result["status"] in OK else 2
+    if run.dry:
+        for c in run.plan:
+            cr = credits_for(run.cfg, c["model"], c["t"], c["usage"])
+            print(f"  ход {c['n']}: {c['seat']} · {c['role']} · {c['model']} · вход ≈{c['usage']['input']}, "
+                  f"нижняя граница ≈{c['floor']} токенов"
+                  + (f", кредиты ≈{cr:.2f}" if cr is not None else ", кредиты неизвестны"))
+    return 0 if result["status"] in OK or run.dry else 2
 
 
 if __name__ == "__main__":

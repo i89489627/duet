@@ -1,5 +1,9 @@
 {
-  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в командах: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python}. cmd_read — роли без записи файлов, cmd_write — роли исполнителя. Лимит шагов можно задать роли отдельно: max_steps_<роль>. readonly_mode: false — у места нет режима «только чтение», тогда дирижёр даёт ему своё дерево на любую роль. window_5h_excludes / window_7d_excludes — модели, которые это окно подписки не тратят (M4 у MiniMax тратит только неделю). Ключ status дирижёр не читает.",
+  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в командах: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python}. cmd_read — роли без записи файлов, cmd_write — роли исполнителя. Лимит шагов можно задать роли отдельно: max_steps_<роль>. readonly_mode: false — у места нет режима «только чтение», тогда дирижёр даёт ему своё дерево на любую роль. window_5h_excludes / window_7d_excludes — модели, которые это окно подписки не тратят (M4 у MiniMax тратит только неделю). role_classes — раскладка ролей по классам моделей (mechanic/strong); без ключа действуют умолчания дирижёра, strong_roles в spec.json добавляет роль в strong на один запуск. advisor_off_roles у места — роли, на которых --advisor вырезается из команды (advisor тратит квоту сильной модели даже на дешёвом ходу). Ключ status дирижёр не читает.",
+  "role_classes": {
+    "mechanic": ["score-options.md"],
+    "strong": ["second-review.md", "redteam.md"]
+  },
   "seats": {
     "zcode": {
       "status": "Ручное место (manual): headless zcode 0.18.4 отвечает «Select a model before sending a message», флага --model нет. Дирижёр записывает промпт и останавливается на awaiting_manual; ход выполняет сессия приложения ZCode, ответ принимается командой submit. Изоляция включена: для роли исполнителя дирижёр создаёт worktree и называет его в промпте, иначе исполнитель работал бы в дереве владельца. Шаблоны команд оставлены на случай, когда CLI позволит выбрать модель.",
@@ -20,6 +24,7 @@
       "isolated": true,
       "readonly_mode": false,
       "window_5h_excludes": ["M4"],
+      "advisor_off_roles": ["score-options.md"],
       "cmd_read": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--advisor", "{advisor}", "--input", "-", "{model}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
       "cmd_write": ["C:/Users/xxx/AppData/Roaming/npm/mcode.cmd", "exec", "--output-format", "json", "--permission", "smart", "--prompt-mode", "work", "--advisor", "{advisor}", "--input", "-", "{model}", "{session}", "--max-steps", "{max_steps}", "--timeout", "{timeout}", "--output-schema", "{schema}", "--cwd", "{cwd}"],
       "prompt_via_stdin": true,
