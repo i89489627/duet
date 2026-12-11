@@ -1190,6 +1190,11 @@ class RoleClasses(Base):
         self.assertEqual(
             duet.pick_model(self.seat(), "score-options.md", strong=["score-options.md"], classes=classes), "S")
 
+    def test_partial_config_keeps_other_class_defaults(self):
+        """role_classes с одним ключом не вытирает умолчания другого класса (D-006, F4-III)."""
+        self.assertEqual(duet.pick_model(self.seat(), "score-options.md", classes={"strong": ["x.md"]}), "M")
+        self.assertEqual(duet.pick_model(self.seat(), "x.md", classes={"strong": ["x.md"]}), "S")
+
 
 class SeatArgv(Base):
     """--advisor вырезается из команды на ролях из advisor_off_roles: advisor тратит квоту сильной модели."""
@@ -1333,7 +1338,7 @@ class DryRunMore(Base):
         self.addCleanup(setattr, duet.Run, "worktree", old)
         self.spec["checks"] = [{"id": "c", "cmd": "exit 1", "expect_exit": 0}]
         (shared / "duet" / "memory").mkdir(parents=True, exist_ok=True)
-        (shared / "duet" / "memory" / "proj.md").write_text("запись без якоря\n", encoding="utf-8")
+        (shared / "duet" / "memory" / "proj.md").write_text("2026-12-11 · A · запись без якоря\n", encoding="utf-8")
         run = duet.Run(self.spec, self.cfg, "test")
         run.dry = True
         res = duet.exchange_handoff(run, "A", "B", None)
@@ -1454,19 +1459,21 @@ class Memory(Base):
             "| 2026-12-11 | zcode | якорь за пределом файла | tools/x.py:99 |\n"
             "| 2026-12-11 | zcode | ссылка на несуществующий файл | tools/none.py:1 |\n"
             "2026-12-11 · zcode · строка совсем без якоря\n"
-            "| 2026-12-11 | zcode | запись с датой и без якоря |\n", encoding="utf-8")
+            "| 2026-12-11 | zcode | запись с датой и без якоря |\n"
+            "Это проза правил без даты и якоря: не запись, хотя и не шапка таблицы.\n", encoding="utf-8")
         self.assertEqual(duet.memory_findings(root, ["duet/memory/proj.md"]),
                          ["duet/memory/proj.md:6", "duet/memory/proj.md:7", "duet/memory/proj.md:8",
-                          "duet/memory/proj.md:9"])
+                          "duet/memory/proj.md:9"])  # проза без даты (строка 10) — не запись (F1-III)
         self.assertEqual(duet.memory_findings(root, ["duet/roles/rebuttal.md"]), [])  # не память — не смотрим
 
     def test_build_reports_unanchored(self):
-        """Исполнитель оставил в duet/memory запись без якоря: статус не меняется, находка видна."""
+        """Исполнитель оставил в duet/memory датированную запись без якоря: статус не меняется, находка видна."""
         repo = self.git_repo()
         self.spec["checks"] = [{"id": "c1", "cmd": [sys.executable, "-c", "print(1)"]}]
         mem = repo / "duet" / "memory"
         mem.mkdir(parents=True)
-        self.steps({"touch": str(mem / "proj.md"), "output_obj": J(HANDOFF)})
+        (mem / "proj.md").write_text("2026-12-11 · A · запись без якоря\n", encoding="utf-8")
+        self.steps({"output_obj": J(HANDOFF)})
         run = duet.Run(self.spec, self.cfg, "test")
         res = duet.exchange_build(run, "A", "задание", fix_cap=1, worktree=repo)
         self.assertEqual(res["status"], "done")

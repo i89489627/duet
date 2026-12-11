@@ -501,8 +501,8 @@ def memory_findings(root, changed):
             s = line.strip()
             if not s or s.startswith("#") or re.fullmatch(r"[|\-:\s]+", s):
                 continue  # заголовки и разделители таблиц — оформление, не записи
-            if "|" in s and not ANCHOR_IN_TEXT.search(s) and not re.search(r"\d{4}-\d{2}-\d{2}", s):
-                continue  # шапка таблицы; строка с датой — это запись, якорь для неё обязателен (D-006, F3)
+            if not re.search(r"\d{4}-\d{2}-\d{2}", s):
+                continue  # запись всегда датирована (duet/memory/README.md): шапки и проза правил — не записи (F1-III)
             if not any(anchor_ok(a, root) for a in ANCHOR_IN_TEXT.findall(s)):
                 bad.append(f"{rel}:{i}")
     return bad
@@ -651,9 +651,12 @@ def pick_model(seat, role, now=None, strong=(), classes=None):
     strong — роли, которым это назначила спецификация запуска (например, исследование).
     classes — раскладка ролей по классам: ключ role_classes из seats.json или умолчание."""
     models = seat.get("models", {})
-    classes = classes or DEFAULT_ROLE_CLASSES
-    kind = ("mechanic" if role in classes.get("mechanic", ()) else
-            "strong" if role in set(classes.get("strong", ())) | set(strong) else "reason")
+    # частичный role_classes не вытирает остальные классы: ключ заменяет только свой класс (F4-III)
+    merged = {k: set(v) for k, v in DEFAULT_ROLE_CLASSES.items()}
+    for k, v in (classes or {}).items():
+        merged[k] = set(v)
+    kind = ("mechanic" if role in merged.get("mechanic", ()) else
+            "strong" if role in merged.get("strong", set()) | set(strong) else "reason")
     if kind == "strong" and seat.get("strong_when") == "offpeak" and not (
             seat.get("offpeak") and in_window(seat["offpeak"], seat.get("tz", 8), now)):
         kind = "reason"
@@ -1102,33 +1105,42 @@ def render_report(run, title, result):
 
 
 def dry_over_budget(run):
-    """План dry-run против лимитов spec.budget — включая окна 5ч/неделя, как их проверяет
-    budget_left: для M4 главным ограничением является недельное окно (D-006, F7-II)."""
+    """План dry-run против лимитов spec.budget — симуляция budget_left: расход копится
+    по ходам плана, окна проверяются на ходах своего места и только для мест с ходами.
+    Время (max_seconds) не оценивается: у заглушек нет оценки длительности (D-006, F5-III)."""
     b = run.spec.get("budget", {})
     if not run.plan:
         return {}
-    total_floor = sum(c["floor"] for c in run.plan)
-    over = []
-    if len(run.calls) > b.get("max_calls", 8):
-        over.append(f"вызовов {len(run.calls)} при max_calls={b.get('max_calls')}")
-    if run.spent() + run.replayed() + total_floor > b.get("max_tokens", 400000):
-        over.append(f"нижняя граница {run.spent() + run.replayed() + total_floor} токенов "
-                    f"при max_tokens={b.get('max_tokens')}")
-    for key, hours in (("5h", 5), ("7d", 168)):
-        limit = b.get(f"max_tokens_{key}")
-        if limit is None:
-            continue
-        if isinstance(limit, dict):  # окна по местам: у подписок разные квоты
-            for name, lim in limit.items():
+    hours_of = {"5h": 5, "7d": 168}
+    calls_before = len([c for c in run.calls if not c.get("dry")])
+    spent = run.spent() + run.replayed()
+    over, said = [], set()
+    for i, c in enumerate(run.plan, 1):
+        spent += c["floor"]
+        where = f"ход {i}"
+        if calls_before + i > b.get("max_calls", 8) and "calls" not in said:
+            over.append(f"{where}: вызовов {calls_before + i} при max_calls={b.get('max_calls')}")
+            said.add("calls")
+        if spent > b.get("max_tokens", 400000) and "tokens" not in said:
+            over.append(f"{where}: нижняя граница {spent} токенов при max_tokens={b.get('max_tokens')}")
+            said.add("tokens")
+        for key in ("5h", "7d"):
+            limit = b.get(f"max_tokens_{key}")
+            if limit is None or key in said:
+                continue
+            if isinstance(limit, dict):  # окна по местам: у подписок разные квоты
+                name, lim = c["seat"], limit.get(c["seat"])
+                if lim is None:
+                    continue
                 skip = run.cfg["seats"].get(name, {}).get(f"window_{key}_excludes", ())
-                seat_floor = sum(c["floor"] for c in run.plan if c["seat"] == name)
-                used = run.window_spent(hours, name, skip) + run.spent(name, skip) + seat_floor
+                used = (run.window_spent(hours_of[key], name, skip) + run.spent(name, skip)
+                        + sum(x["floor"] for x in run.plan[:i] if x["seat"] == name))
                 if used > lim:
-                    over.append(f"окно {key} места {name}: {used} > {lim} токенов")
-        else:
-            used = run.window_spent(hours) + run.spent() + total_floor
-            if used > limit:
-                over.append(f"окно {key}: {used} > {limit} токенов")
+                    over.append(f"{where}: окно {key} места {name}: {used} > {lim} токенов")
+                    said.add(key)
+            elif run.window_spent(hours_of[key]) + spent > limit:
+                over.append(f"{where}: окно {key}: {run.window_spent(hours_of[key]) + spent} > {limit} токенов")
+                said.add(key)
     return {"over_budget": "; ".join(over)} if over else {}
 
 
@@ -1192,6 +1204,8 @@ def exchange_review(run, author, critic, artifact, delta):
     if own_tree and not given and not run.dry:
         root = run.worktree(critic)  # без --root критик читает зафиксированный HEAD в своём дереве;
         # в dry-run дерево не создаётся: артефакт и дельта читаются из review_root или корня (D-006, F2-II)
+    dry_note = ("dry-run без --root оценён по рабочему дереву владельца; настоящий запуск "
+                "без --root читает HEAD в дереве критика (D-006, F2-III)") if (own_tree and not given and run.dry) else None
     checks = recorded(run.dir / "checks.json") if run.resumed else None
     if checks is None:
         checks = [] if run.dry else run_checks(spec, root)  # в dry-run проверки не запускаются: это вызовы вовне
@@ -1266,7 +1280,8 @@ def exchange_review(run, author, critic, artifact, delta):
               else "approve")
     result = {**base, "status": status, "verdicts": verdicts, "passes": passes, "findings": len(unique),
               "blocking": blocking, "unverified": unverified, "questions": questions, "findings_detail": unique,
-              "critic_wrote": wrote, **({"reason": "критик менял дерево под ревью"} if wrote else {})}
+              "critic_wrote": wrote, **({"reason": "критик менял дерево под ревью"} if wrote else {}),
+              **({"dry_note": dry_note} if dry_note else {})}
     lines = [f"# Кросс-ревью: {base['artifact']}", "",
              f"Автор: {author} · критик: {critic} · проходов: {passes} · вердикты модели: {', '.join(verdicts)}",
              f"Статус дирижёра: **{status}** · блокируют: {', '.join(blocking) or 'нет'} · "
@@ -1423,8 +1438,9 @@ def exchange_brainstorm(run, topic, top):
                        "criteria": {c: round(sum(v) / len(v), 2) for c, v in per.items() if v}})
     ranked.sort(key=lambda r: r["score"], reverse=True)
     if run.dry:  # план красной команды не зависит от содержимого заглушек: дополняем до top (D-006, F4/F1-II)
-        while len(ranked) < top and ranked:
-            src = ranked[len(ranked) % len(ranked)]
+        base = list(ranked)  # источник чередуется по исходному списку, а не по растущему (F3-III)
+        while len(ranked) < top and base:
+            src = base[len(ranked) % len(base)]
             ranked.append(dict(src, id=f"D{len(ranked) + 1}", title=f"{src['title']} (копия для плана)"))
     # красная команда — место, которое не предлагало этот вариант
     for i, r in enumerate(ranked[:top]):
