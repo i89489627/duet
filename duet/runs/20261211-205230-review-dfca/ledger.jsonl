@@ -1,0 +1,2 @@
+{"n": 1, "seat": "zcode", "role": "second-review", "model": "manual", "status": "manual", "t": 1797011648.9751785, "seconds": 0, "usage": {"input": 59000, "output": 5200, "cache": 0}}
+{"n": 1, "seat": "zcode", "role": "second-review", "prompt": "001-zcode-second-review.md", "model": "manual", "model_cfg": null, "status": "replay", "t": 1797011650.073759, "seconds": 0, "usage": {"input": 59000, "output": 5200, "cache": 0}, "replay": true, "from_run": "20261211-205230-review-dfca"}

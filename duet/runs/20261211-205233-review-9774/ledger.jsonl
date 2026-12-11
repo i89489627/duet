@@ -1,0 +1,2 @@
+{"n": 1, "seat": "zcode", "role": "second-review", "model": "manual", "status": "manual", "t": 1797011636.304283, "seconds": 0, "usage": {"input": 55000, "output": 4800, "cache": 0}}
+{"n": 1, "seat": "zcode", "role": "second-review", "prompt": "001-zcode-second-review.md", "model": "manual", "model_cfg": null, "status": "replay", "t": 1797011637.763283, "seconds": 0, "usage": {"input": 55000, "output": 4800, "cache": 0}, "replay": true, "from_run": "20261211-205233-review-9774"}

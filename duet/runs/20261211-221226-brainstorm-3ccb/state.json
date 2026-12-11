@@ -1,0 +1,11 @@
+{
+ "argv": [
+  "brainstorm",
+  "--spec",
+  "duet/specs/CAL-brain.json",
+  "--topic",
+  "C:/Users/xxx/AppData/Local/Temp/h6/topic-calibration.txt"
+ ],
+ "started": 1797016346.886939,
+ "dry": false
+}

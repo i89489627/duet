@@ -1,0 +1,9 @@
+[
+ {
+  "id": "tests",
+  "ok": true,
+  "exit": 0,
+  "seconds": 58.0,
+  "tail": "4fe\r\nОстанов: completed\r\nХодов: 1 (из кэша: 1) · потрачено: 713 токенов\r\nМодели: B → manual\r\nСтатус: approve\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-2v8hult8\\runs\\20261211-215221-second-23a1\r\nОстанов: awaiting_manual\r\nХодов: 1 (из кэша: 0) · потрачено: 120 токенов\r\nМодели: A → Mock-1\r\nСтатус: awaiting_manual\r\nпринято: 002-B-second-independent. Продолжите: python tools/duet/duet.py resume --run C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-2v8hult8\\runs\\20261211-215221-second-23a1\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-9lbk14ua\\runs\\20261211-215221-debate-b800\r\nОстанов: awaiting_manual\r\nХодов: 1 (из кэша: 0) · потрачено: 120 токенов\r\nМодели: A → Mock-1\r\nСтатус: awaiting_manual\r\nпринято: 002-B-second-independent. Продолжите: python tools/duet/duet.py resume --run C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-9lbk14ua\\runs\\20261211-215221-debate-b800\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-9lbk14ua\\runs\\20261211-215221-debate-b800\r\nОстанов: budget:tokens\r\nХодов: 2 (из кэша: 2) · потрачено: 302120 токенов\r\nМодели: A → Mock-1; B → manual\r\nСтатус: budget:tokens\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-zyr04a09\\runs\\20261211-215225-second-953b\r\nОстанов: completed\r\nХодов: 0 (из кэша: 0) · потрачено: 0 токенов\r\nСтатус: conductor:error\r\n...............................................................................................................\r\n----------------------------------------------------------------------\r\nRan 111 tests in 57.137s\r\n\r\nOK\r\n"
+ }
+]

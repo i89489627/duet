@@ -1,0 +1,10 @@
+{
+ "status": "done",
+ "attempts": 1,
+ "worktree": "C:\\Users\\xxx\\Projects\\duet-wt\\zcode\\20261211-221113-build-cc47",
+ "branch": "duet-run/20261211-221113-build-cc47/zcode",
+ "changed": 1,
+ "checks_tampered": [],
+ "summary": "Создан stats.py с функцией median: сортировка, средний элемент или среднее двух средних, ValueError на пустом списке.",
+ "stop": "completed"
+}

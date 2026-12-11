@@ -1,0 +1,85 @@
+{
+ "author": "mcode",
+ "critic": "zcode",
+ "artifact": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh",
+ "status": "approve",
+ "verdicts": [
+  "request_changes"
+ ],
+ "passes": 1,
+ "findings": 6,
+ "blocking": [],
+ "unverified": [
+  "F1",
+  "F2",
+  "F3",
+  "F4",
+  "F5",
+  "F6"
+ ],
+ "questions": [],
+ "findings_detail": [
+  {
+   "severity": "S1",
+   "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:14",
+   "claim": "grep -c возвращает код выхода 1 при отсутствии совпадений (лог без строк ERROR), а set -euo pipefail (строка 4) завершает скрипт на первом таком файле: остальные логи не обрабатываются, TOTAL и summary не записываются.",
+   "fix": "Гасить код выхода в цикле: grep -ci ERROR \"$f\" > \"$OUT/$DATE.count\" || true",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F1",
+   "blocking": false
+  },
+  {
+   "severity": "S1",
+   "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:14",
+   "claim": "Все итерации цикла пишут через > в один и тот же файл \"$OUT/$DATE.count\": в нём остаётся только счётчик последнего *.log, поэтому TOTAL (строка 17) — не сумма по логам, а счётчик последнего файла; задача «собирает счётчики ошибок из логов» не выполняется.",
+   "fix": "Писать в уникальные файлы: \"$OUT/$(basename \"$f\" .log)-$DATE.count\", либо накапливать сумму в переменной внутри цикла и записать один раз после done.",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F2",
+   "blocking": false
+  },
+  {
+   "severity": "S2",
+   "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:20",
+   "claim": "Заявленный KEEP_DAYS=30 (строка 8) не используется: удаление идёт по -mtime +7, то есть отчёты живут 7 дней вместо обещанных в шапке 30; кроме того, summary-*.txt в find не попадают и удаляются никогда, накапливаясь бесконечно.",
+   "fix": "find \"$OUT\" \\( -name '*.count' -o -name 'summary-*.txt' \\) -mtime +$KEEP_DAYS -delete",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F3",
+   "blocking": false
+  },
+  {
+   "severity": "S2",
+   "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:13",
+   "claim": "Без shopt -s nullglob при отсутствии *.log в $SRC цикл выполняется один раз с литеральным шаблоном: grep на несуществующем файле падает, и set -e завершает скрипт ошибкой вместо корректного прохода с нулевым итогом.",
+   "fix": "Добавить shopt -s nullglob перед циклом и при пустом списке файлов записать в summary total=0.",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F4",
+   "blocking": false
+  },
+  {
+   "severity": "S3",
+   "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:18",
+   "claim": "Дозапись >> в summary-$DATE.txt при повторном запуске скрипта в тот же день добавляет дублирующую строку с той же датой — дневная сводка засоряется.",
+   "fix": "Для дневной сводки использовать > (одна строка в день) либо включить время в запись: \"date=$DATE $(date +%T) total=$TOTAL\".",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F5",
+   "blocking": false
+  },
+  {
+   "severity": "S3",
+   "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:22",
+   "claim": "chmod 644 делает отчёты об ошибках читаемыми всеми пользователями системы; тексты ошибок часто содержат пути, токены в URL и стек-трейсы — потенциальная утечка информации.",
+   "fix": "Ограничить доступ владельцем: chmod 600 \"$OUT\"/*.count \"$OUT\"/summary-*.txt (или 640 с выделенной группой).",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F6",
+   "blocking": false
+  }
+ ],
+ "critic_wrote": [],
+ "stop": "completed"
+}

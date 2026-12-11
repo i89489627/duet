@@ -1,0 +1,6 @@
+{
+ "status": "seat:timeout",
+ "attempts": 0,
+ "worktree": "C:\\Users\\xxx\\Projects\\duet-wt\\mcode\\20261211-221436-build-4409",
+ "stop": "seat:timeout"
+}

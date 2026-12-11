@@ -1,0 +1,16 @@
+[
+ {
+  "id": "median_odd_even",
+  "ok": true,
+  "exit": 0,
+  "seconds": 0.3,
+  "tail": ""
+ },
+ {
+  "id": "median_empty_raises",
+  "ok": true,
+  "exit": 1,
+  "seconds": 0.4,
+  "tail": "Traceback (most recent call last):\r\n  File \"<string>\", line 1, in <module>\r\n    from stats import median; median([])\r\n                              ~~~~~~^^^^\r\n  File \"C:\\Users\\xxx\\Projects\\duet-wt\\mcode\\20261211-221105-build-c20a\\stats.py\", line 28, in median\r\n    raise ValueError(\"median() requires at least one value\")\r\nValueError: median() requires at least one value\r\n"
+ }
+]

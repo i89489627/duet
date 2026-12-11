@@ -1,0 +1,35 @@
+{
+ "id": "CAL-B1",
+ "goal": "Калибровка роли исполнителя: реализовать stats.median по контракту; качество подтверждается только детерминированными проверками.",
+ "requirements": [
+  "Создать stats.py с median(values) строго по контексту задачи",
+  "Готово — только при зелёных проверках; чинить строго по их выводу"
+ ],
+ "constraints": [
+  "Только стандартная библиотека",
+  "Не менять проверки и дирижёр"
+ ],
+ "context_files": [],
+ "seats": {
+  "A": "zcode",
+  "B": "mcode"
+ },
+ "risk": "T1",
+ "budget": {
+  "max_calls": 4,
+  "max_tokens": 1500000,
+  "max_seconds": 3600
+ },
+ "checks": [
+  {
+   "id": "median_odd_even",
+   "cmd": "python -c \"from stats import median; assert median([1,3,2])==2; assert median([1,2,3,4])==2.5; assert median([5])==5\"",
+   "expect_exit": 0
+  },
+  {
+   "id": "median_empty_raises",
+   "cmd": "python -c \"from stats import median; median([])\"",
+   "expect_exit": 1
+  }
+ ]
+}

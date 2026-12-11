@@ -1,0 +1,16 @@
+[
+ {
+  "id": "median_odd_even",
+  "ok": true,
+  "exit": 0,
+  "seconds": 0.2,
+  "tail": ""
+ },
+ {
+  "id": "median_empty_raises",
+  "ok": true,
+  "exit": 1,
+  "seconds": 0.4,
+  "tail": "Traceback (most recent call last):\r\n  File \"<string>\", line 1, in <module>\r\n    from stats import median; median([])\r\n                              ~~~~~~^^^^\r\n  File \"C:\\Users\\xxx\\Projects\\duet-wt\\zcode\\20261211-221113-build-cc47\\stats.py\", line 8, in median\r\n    raise ValueError(\"median(): пустой список\")\r\nValueError: median(): пустой список\r\n"
+ }
+]

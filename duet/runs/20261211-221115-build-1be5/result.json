@@ -1,0 +1,10 @@
+{
+ "status": "done",
+ "attempts": 1,
+ "worktree": "C:\\Users\\xxx\\Projects\\duet-wt\\zcode\\20261211-221115-build-1be5",
+ "branch": "duet-run/20261211-221115-build-1be5/zcode",
+ "changed": 1,
+ "checks_tampered": [],
+ "summary": "Создан cleanup.sh: два аргумента, find -mtime по *.tmp, код 1 при отсутствии каталога или неверном числе аргументов, 0 в обычном случае.",
+ "stop": "completed"
+}

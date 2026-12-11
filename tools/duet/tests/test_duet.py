@@ -723,7 +723,7 @@ class Profile(Base):
         for name, seat in cfg["seats"].items():
             mapping = {"cwd": "C:/wt", "prompt_file": "C:/p.md", "schema": "C:/s.json", "max_steps": "4",
                        "timeout": "60s", "model": ["--model", "m"], "session": ["--session", "s"],
-                       "advisor": seat.get("advisor") or "off"}
+                       "advisor": seat.get("advisor") or "off", "ctxmode": "standard"}
             for key in ("cmd", "cmd_read", "cmd_write"):
                 for arg in seat.get(key) or []:
                     for ph in re.findall(r"\{(\w+)\}", arg):  # неизвестный плейсхолдер expand молча выбрасывает
@@ -1168,6 +1168,390 @@ class Report(Base):
         self.assertIn("2.4", report)
         self.assertIn("budget:calls", report)
         self.assertIn("| A | GLM-5.4 |", report)  # модель места видна в отчёте без чтения журнала
+
+
+class RoleClasses(Base):
+    """Классы ролей — конфигурация seats.json (role_classes), не код дирижёра; шаг 0 из D-005."""
+
+    def seat(self):
+        return {"models": {"reason": "R", "mechanic": "M", "strong": "S"}}
+
+    def test_defaults_unchanged(self):
+        self.assertEqual(duet.pick_model(self.seat(), "score-options.md"), "M")
+        self.assertEqual(duet.pick_model(self.seat(), "redteam.md"), "S")
+        self.assertEqual(duet.pick_model(self.seat(), "second-independent.md"), "R")
+        # strong_roles спецификации добавляет роль к сильным на один запуск
+        self.assertEqual(duet.pick_model(self.seat(), "second-independent.md", strong=["second-independent.md"]), "S")
+
+    def test_config_overrides_classes(self):
+        classes = {"mechanic": ["redteam.md"], "strong": ["second-independent.md"]}
+        self.assertEqual(duet.pick_model(self.seat(), "redteam.md", classes=classes), "M")
+        self.assertEqual(duet.pick_model(self.seat(), "second-independent.md", classes=classes), "S")
+        self.assertEqual(
+            duet.pick_model(self.seat(), "score-options.md", strong=["score-options.md"], classes=classes), "S")
+
+    def test_partial_config_keeps_other_class_defaults(self):
+        """role_classes с одним ключом не вытирает умолчания другого класса (D-006, F4-III)."""
+        self.assertEqual(duet.pick_model(self.seat(), "score-options.md", classes={"strong": ["x.md"]}), "M")
+        self.assertEqual(duet.pick_model(self.seat(), "x.md", classes={"strong": ["x.md"]}), "S")
+
+
+class SeatArgv(Base):
+    """--advisor вырезается из команды на ролях из advisor_off_roles: advisor тратит квоту сильной модели."""
+
+    def test_prunes_advisor_flag(self):
+        seat = {"cmd_read": ["x", "--advisor", "{advisor}", "--input", "-", "{model}"],
+                "advisor_off_roles": ["score-options.md"]}
+        argv = duet.seat_argv(seat, "score-options.md", write=False)
+        self.assertNotIn("--advisor", argv)
+        self.assertIn("--input", argv)
+        self.assertEqual(len(argv), 4)
+        self.assertIn("--advisor", duet.seat_argv(seat, "redteam.md", write=False))  # другие роли не тронуты
+
+    def test_plain_cmd_passthrough(self):
+        seat = {"cmd": ["x", "{model}"]}
+        self.assertEqual(duet.seat_argv(seat, "score-options.md", write=True), ["x", "{model}"])
+
+    def test_ctxmode_placeholder(self):
+        """--mode {ctxmode} разворачивается в lightweight только ролям из lightweight_roles;
+        стандартным ролям флаг не подставляется вовсе (D-006, F1-IV)."""
+        seat = {"cmd": ["x", "{ctxmode}", "{model}"], "lightweight_roles": ["score-options.md"]}
+        self.assertEqual(duet.expand(duet.seat_argv(seat, "score-options.md", write=False),
+                                     {"ctxmode": ["--mode", "lightweight"], "model": "m"}),
+                         ["x", "--mode", "lightweight", "m"])
+        self.assertEqual(duet.expand(duet.seat_argv(seat, "redteam.md", write=False),
+                                     {"ctxmode": [], "model": "m"}),
+                         ["x", "m"])  # без флага: значение standard не из замера
+
+    def test_real_mcode_template_ctxmode(self):
+        """Реальный шаблон mcode из seats.json: стандартные роли идут без --mode,
+        механика — с --mode lightweight (сборка через expand, как в Run.call)."""
+        cfg = json.loads((HERE.parent / "seats.json").read_text(encoding="utf-8"))
+        cmd = cfg["seats"]["mcode"]["cmd_read"]
+        base = {"cwd": "C:/wt", "prompt_file": "C:/p.md", "schema": "C:/s.json", "max_steps": "4",
+                "timeout": "60s", "model": ["--model", "minimax/MiniMax-M3.1-Flash"], "session": [],
+                "advisor": cfg["seats"]["mcode"]["advisor"]}
+        lw = duet.expand(cmd, dict(base, ctxmode=["--mode", "lightweight"]))
+        st = duet.expand(cmd, dict(base, ctxmode=[]))
+        self.assertEqual(lw[lw.index("--mode") + 1], "lightweight")
+        self.assertNotIn("--mode", st)
+        self.assertIn("--advisor", st)  # на second-review advisor остаётся
+
+    def test_seat_overhead_depends_on_mode(self):
+        """Оценка входа механической роли в lightweight ниже, чем у той же роли без него (D-006, F3-IV)."""
+        heavy = duet.seat_overhead({"usage_json": True}, "score-options.md")
+        light = duet.seat_overhead({"usage_json": True, "lightweight_roles": ["score-options.md"]}, "score-options.md")
+        self.assertEqual((heavy, light), (16000, 1000))
+        self.assertEqual(duet.seat_overhead({"usage_json": True}, "redteam.md"), 16000)
+
+    def test_role_classes_validated(self):
+        """Строка или null в role_classes — понятная ошибка конфига, а не молчаливая поломка маршрута (D-006, F5-IV)."""
+        duet.validate_role_classes({})
+        duet.validate_role_classes({"role_classes": {"mechanic": ["a.md"], "strong": ["b.md"]}})
+        with self.assertRaises(SystemExit):
+            duet.validate_role_classes({"role_classes": {"strong": "b.md"}})  # строка развалилась бы на символы
+        with self.assertRaises(SystemExit):
+            duet.validate_role_classes({"role_classes": {"strong": None}})
+        with self.assertRaises(SystemExit):
+            duet.validate_role_classes({"role_classes": {"fast": ["a.md"]}})  # неизвестный класс
+
+
+class DryOverBudget(Base):
+    """Симуляция бюджета в dry-run: словарные окна проверяются у каждого места независимо (D-006, F2-IV)."""
+
+    def test_dict_windows_checked_per_seat(self):
+        spec = {"budget": {"max_tokens_5h": {"A": 5000, "B": 20000}}}
+        plan = [{"seat": "A", "floor": 6000},   # ход 1: окно 5ч места A пробито
+                {"seat": "B", "floor": 1000},
+                {"seat": "B", "floor": 19500}]  # ход 3: окно 5ч места B пробито (сумма 20500 > 20000)
+
+        class FakeRun:
+            calls: list = []
+            cfg = {"seats": {"A": {}, "B": {}}}
+
+            def __init__(self, spec, plan):
+                self.spec, self.plan = spec, plan
+
+            def spent(self, seat=None, exclude=()):
+                return 0
+
+            def replayed(self):
+                return 0
+
+            def window_spent(self, hours, seat=None, exclude=()):
+                return 0
+
+        over = duet.dry_over_budget(FakeRun(spec, plan)).get("over_budget", "")
+        self.assertIn("окно 5h места A", over)
+        self.assertIn("окно 5h места B", over)  # превышение у A не гасило проверку B
+
+
+class Stub(Base):
+    """Заглушка ответа для --dry-run проходит валидатором по всем схемам обменов."""
+
+    def test_stubs_validate(self):
+        for schema in (duet.SCHEMA_REVIEW, duet.SCHEMA_POSITION, duet.SCHEMA_REBUTTAL,
+                       duet.SCHEMA_OPTIONS, duet.SCHEMA_SCORES, duet.SCHEMA_REDTEAM, duet.SCHEMA_HANDOFF):
+            self.assertEqual(duet.validate(duet.stub_answer(schema), schema), [])
+
+
+class DryRun(Base):
+    """--dry-run: план ходов на консоли, места не вызываются, журнал и кэш не пишутся."""
+
+    def test_second_plan(self):
+        spec, cfg, q = self.files()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q, "--dry-run"])
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn("Статус: dry_run", out)
+        self.assertIn("ход 1", out)
+        self.assertIn("ход 2", out)
+        run_dir = sorted(self.runs.iterdir())[-1]
+        self.assertFalse((run_dir / "ledger.jsonl").exists())
+        self.assertEqual(list((run_dir / "outputs").iterdir()), [])
+
+
+class Credits(Base):
+    """credits_for: множители, промо-дата, окно вне пика; whatif пересчитывает журнал по политике."""
+
+    CFG = {"cost": {"_offpeak": {"outside": "Mon-Fri 14:00-18:00", "tz": 8, "rate": 0.5},
+                    "glm-5.4": {"input": 4.6, "cache": 1.1, "output": 16},
+                    "glm-5.3-flash": {"input": 1.15, "cache": 0.28, "output": 4}}}
+    USAGE = {"input": 4600, "cache": 1100, "output": 100}
+
+    def ts(self, tz=8, **kw):
+        return datetime.datetime(2026, 12, 11, tzinfo=datetime.timezone(datetime.timedelta(hours=tz)), **kw).timestamp()
+
+    def test_multipliers_and_offpeak(self):
+        peak = self.ts(hour=15)          # пятница 15:00 UTC+8: внутри Mon-Fri 14-18 — пик
+        off = self.ts(hour=20)           # вечером ставка вне пика ×0.5
+        self.assertAlmostEqual(duet.credits_for(self.CFG, "GLM-5.4", peak, self.USAGE), 2.397, places=3)
+        self.assertAlmostEqual(duet.credits_for(self.CFG, "GLM-5.4", off, self.USAGE), 2.397 / 2, places=3)
+        self.assertIsNone(duet.credits_for(self.CFG, "MiniMax-M4", peak, self.USAGE))  # множителей нет
+
+    def test_promo_until_switches_to_after(self):
+        cfg = {"cost": {"glm-5.3-flash": {"input": 1, "cache": 0, "output": 1,
+                                          "promo_until": "2026-12-24", "after": {"input": 2, "cache": 0, "output": 2}}}}
+        u = {"input": 10000, "cache": 0, "output": 0}
+        before = datetime.datetime(2026, 12, 11, tzinfo=datetime.timezone.utc).timestamp()
+        after = datetime.datetime(2026, 12, 26, tzinfo=datetime.timezone.utc).timestamp()
+        self.assertEqual(duet.credits_for(cfg, "glm-5.3-flash", before, u), 1.0)
+        self.assertEqual(duet.credits_for(cfg, "glm-5.3-flash", after, u), 2.0)
+
+    def test_whatif_policy(self):
+        run_dir = self.runs / "w-run"
+        run_dir.mkdir()
+        rows = [{"n": 1, "seat": "A", "role": "second-independent", "model": "GLM-5.4",
+                 "t": self.ts(hour=15), "seconds": 1.0, "usage": dict(self.USAGE)}]
+        (run_dir / "ledger.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        seats = self.tmp / "w-seats.json"
+        seats.write_text(json.dumps(self.CFG), encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["whatif", "--run", str(run_dir), "--seats", str(seats),
+                            "--policy", '{"A": "glm-5.3-flash"}'])
+        self.assertEqual(rc, 0)
+        out = json.loads(buf.getvalue())
+        row = out["rows"][0]
+        self.assertEqual(row["policy_model"], "glm-5.3-flash")
+        self.assertAlmostEqual(row["credits"], 2.397, places=3)
+        self.assertAlmostEqual(row["credits_policy"], 0.6, places=3)   # (5290 + 308 + 400)/10000
+        self.assertAlmostEqual(out["credits_fact"], 2.4, places=2)
+        self.assertAlmostEqual(out["credits_policy"], 0.6, places=2)
+
+    def test_whatif_unknown_multipliers_are_not_summed(self):
+        """Смешанный запуск с политикой на одно место: итог политики «неизвестно»,
+        а не частичная сумма по месту с множителями (D-006, F3-II)."""
+        run_dir = self.runs / "w-run2"
+        run_dir.mkdir()
+        rows = [{"n": 1, "seat": "A", "role": "second-independent", "model": "GLM-5.4",
+                 "t": self.ts(hour=15), "seconds": 1.0, "usage": dict(self.USAGE)},
+                {"n": 2, "seat": "B", "role": "second-independent", "model": "MiniMax-M4",
+                 "t": self.ts(hour=15), "seconds": 1.0, "usage": {"input": 1000, "cache": 0, "output": 50}}]
+        (run_dir / "ledger.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        seats = self.tmp / "w-seats2.json"
+        seats.write_text(json.dumps(self.CFG), encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            duet.main(["whatif", "--run", str(run_dir), "--seats", str(seats),
+                       "--policy", '{"A": "glm-5.3-flash"}'])
+        out = json.loads(buf.getvalue())
+        self.assertIsNone(out["credits_policy"])          # ход B (MiniMax) без множителей — частичной суммы нет
+        self.assertEqual(out["unknown_policy_rows"], 1)
+        self.assertIsNone(out["credits_fact"])            # и в факте ход B не имеет множителей
+        self.assertEqual(out["unknown_fact_rows"], 1)
+
+    def test_missing_check_cwd_is_conductor_error(self):
+        """Отсутствующий cwd проверки — ошибка окружения, а не красная проверка артефакта (D-006, F5-II)."""
+        with self.assertRaises(SystemExit):
+            duet.run_checks({"checks": [{"id": "c", "cmd": "exit 0", "cwd": "no/such/dir"}]}, root=self.tmp)
+
+
+class DryRunMore(Base):
+    """--dry-run на review/handoff/build: проверки не запускаются, ошибка дирижёра не маскируется (D-006, F1/F2)."""
+
+    def dry(self, fn, **kw):
+        run = duet.Run(self.spec, self.cfg, "test")
+        run.dry = True
+        return run, fn(run, **kw)
+
+    def test_review_runs_no_checks(self):
+        self.spec["checks"] = [{"id": "c", "cmd": "exit 1", "expect_exit": 0}]  # упала бы, будь запущена
+        run, res = self.dry(duet.exchange_review, author="A", critic="B", artifact=str(self.art), delta=None)
+        self.assertEqual(json.loads((run.dir / "checks.json").read_text(encoding="utf-8")), [])
+        self.assertEqual(res["status"], "dry_run")  # finish присваивает dry_run до записи артефактов (F6-II)
+        self.assertEqual(len(run.plan), 1)
+
+    def test_handoff_runs_no_checks_and_still_flags_memory(self):
+        shared = self.git_repo(at=self.tmp / "shared-wt")
+        old = duet.Run.worktree
+        duet.Run.worktree = lambda self_, key: shared  # без настоящего git worktree, как в Handoff
+        self.addCleanup(setattr, duet.Run, "worktree", old)
+        self.spec["checks"] = [{"id": "c", "cmd": "exit 1", "expect_exit": 0}]
+        (shared / "duet" / "memory").mkdir(parents=True, exist_ok=True)
+        (shared / "duet" / "memory" / "proj.md").write_text("2026-12-11 · A · запись без якоря\n", encoding="utf-8")
+        run = duet.Run(self.spec, self.cfg, "test")
+        run.dry = True
+        res = duet.exchange_handoff(run, "A", "B", None)
+        self.assertEqual(json.loads((run.dir / "checks.json").read_text(encoding="utf-8")), [])
+        self.assertIn("memory_unanchored", res)  # память проверяет код дирижёра, не место: работает и в dry-run
+        self.assertEqual(len(run.plan), 2)
+
+    def test_build_runs_no_checks(self):
+        repo = self.git_repo()
+        self.spec["checks"] = [{"id": "c", "cmd": "exit 1", "expect_exit": 0}]
+        run = duet.Run(self.spec, self.cfg, "test")
+        run.dry = True
+        res = duet.exchange_build(run, "A", "задание", fix_cap=1, worktree=repo)
+        self.assertEqual(res["status"], "dry_run")  # проверки не запускались: план, а не сборка (F1/F6-II)
+        self.assertEqual(json.loads((run.dir / "checks.json").read_text(encoding="utf-8")), [])
+        self.assertEqual(len(run.plan), 1)
+
+    def test_budget_overflow_warns(self):
+        self.spec["budget"]["max_tokens"] = 100
+        spec, cfg, q = self.files()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q, "--dry-run"])
+        self.assertEqual(rc, 0)
+        self.assertIn("вне бюджета", buf.getvalue())
+
+    def test_conductor_error_is_not_masked(self):
+        spec, cfg, _ = self.files()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["build", "--spec", spec, "--seats", cfg, "--driver", "A",
+                            "--task", str(self.tmp / "nope.md"), "--worktree", str(self.tmp / "w"), "--dry-run"])
+        self.assertEqual(rc, 2)  # dry-run не превращает ошибку дирижёра в «успешную оценку»
+        self.assertIn("Статус: conductor:error", buf.getvalue())
+
+    def test_brainstorm_plan_reaches_redteam(self):
+        """Штурм в dry-run при --top 2 даёт полный план из 6 ходов, включая красную команду (D-006, F1-II)."""
+        spec, cfg, t = self.files()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["brainstorm", "--spec", spec, "--seats", cfg, "--topic", t, "--top", "2", "--dry-run"])
+        self.assertEqual(rc, 0)
+        self.assertIn("ход 6", buf.getvalue())
+        self.assertIn("redteam", buf.getvalue())
+
+    def test_review_dry_relative_artifact_isolated_critic(self):
+        """Изолированный критик, относительный артефакт, без --root: dry-run читает артефакт
+        из review_root/корня, а не из несозданного дерева критика (D-006, F2-II)."""
+        del self.spec["review_root"]
+        self.cfg["seats"]["B"]["isolated"] = True
+        run = duet.Run(self.spec, self.cfg, "test")
+        run.dry = True
+        res = duet.exchange_review(run, author="A", critic="B", artifact="artifact.md", delta=None)
+        self.assertEqual(res["status"], "dry_run")  # артефакт прочитан из корня, не conductor:error (F2-II)
+        self.assertEqual(len(run.plan), 1)
+
+    def test_dry_run_marked_in_state_and_artifacts(self):
+        """Каталог dry-run помечен dry: true в state.json; статус dry_run в result.json и отчёте (D-006, F4/F6-II)."""
+        spec, cfg, q = self.files()
+        duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q, "--dry-run"])
+        run_dir = sorted(self.runs.iterdir())[-1]
+        self.assertTrue(json.loads((run_dir / "state.json").read_text(encoding="utf-8"))["dry"])
+        self.assertEqual(json.loads((run_dir / "result.json").read_text(encoding="utf-8"))["status"], "dry_run")
+        self.assertIn("dry_run", (run_dir / "report.md").read_text(encoding="utf-8"))
+
+    def test_budget_window_warns(self):
+        """Предупреждение dry-run учитывает окна 5ч/неделя, а не только max_calls/max_tokens (D-006, F7-II)."""
+        self.spec["budget"]["max_tokens_5h"] = 1000
+        spec, cfg, q = self.files()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q, "--dry-run"])
+        self.assertEqual(rc, 0)
+        self.assertIn("окно 5h", buf.getvalue())
+
+
+class Quota(Base):
+    """Снимок duet/quota.json показывается в отчёте; просроченный — с предупреждением."""
+
+    def write_quota(self, as_of):
+        (duet.ROOT / "duet").mkdir(exist_ok=True)
+        (duet.ROOT / "duet" / "quota.json").write_text(json.dumps(
+            {"as_of": as_of, "seats": {"zcode": {"credits_5h_left": 9000}}}), encoding="utf-8")
+
+    def test_report_shows_snapshot(self):
+        fresh = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        self.write_quota(fresh)
+        report = duet.render_report(duet.Run(self.spec, self.cfg, "test"), "Т", {"status": "done"})
+        self.assertIn("Снимок квот", report)
+        self.assertIn("credits_5h_left=9000", report)
+        self.assertNotIn("больше суток", report)
+
+    def test_stale_snapshot_warns(self):
+        self.write_quota("2026-01-01T00:00:00+03:00")
+        report = duet.render_report(duet.Run(self.spec, self.cfg, "test"), "Т", {"status": "done"})
+        self.assertIn("больше суток", report)
+
+    def test_absent_snapshot_is_silent(self):
+        report = duet.render_report(duet.Run(self.spec, self.cfg, "test"), "Т", {"status": "done"})
+        self.assertNotIn("Снимок квот", report)
+
+
+class Memory(Base):
+    """Записи duet/memory без верного якоря помечаются; заголовки и разделители таблиц — не записи."""
+
+    def test_anchors_checked(self):
+        root = self.tmp
+        (root / "duet" / "memory").mkdir(parents=True)
+        src = root / "tools" / "x.py"
+        src.parent.mkdir()
+        src.write_text("a\nb\nc\n", encoding="utf-8")
+        (root / "duet" / "memory" / "proj.md").write_text(
+            "# Проект\n"
+            "\n"
+            "| Дата | Место | Вывод | Якорь |\n"
+            "|---|---|---|---|\n"
+            "| 2026-12-11 | zcode | кэш привязан к хешу промпта | tools/x.py:2 |\n"
+            "| 2026-12-11 | zcode | якорь за пределом файла | tools/x.py:99 |\n"
+            "| 2026-12-11 | zcode | ссылка на несуществующий файл | tools/none.py:1 |\n"
+            "2026-12-11 · zcode · строка совсем без якоря\n"
+            "| 2026-12-11 | zcode | запись с датой и без якоря |\n"
+            "Это проза правил без даты и якоря: не запись, хотя и не шапка таблицы.\n", encoding="utf-8")
+        self.assertEqual(duet.memory_findings(root, ["duet/memory/proj.md"]),
+                         ["duet/memory/proj.md:6", "duet/memory/proj.md:7", "duet/memory/proj.md:8",
+                          "duet/memory/proj.md:9"])  # проза без даты (строка 10) — не запись (F1-III)
+        self.assertEqual(duet.memory_findings(root, ["duet/roles/rebuttal.md"]), [])  # не память — не смотрим
+
+    def test_build_reports_unanchored(self):
+        """Исполнитель оставил в duet/memory датированную запись без якоря: статус не меняется, находка видна."""
+        repo = self.git_repo()
+        self.spec["checks"] = [{"id": "c1", "cmd": [sys.executable, "-c", "print(1)"]}]
+        mem = repo / "duet" / "memory"
+        mem.mkdir(parents=True)
+        (mem / "proj.md").write_text("2026-12-11 · A · запись без якоря\n", encoding="utf-8")
+        self.steps({"output_obj": J(HANDOFF)})
+        run = duet.Run(self.spec, self.cfg, "test")
+        res = duet.exchange_build(run, "A", "задание", fix_cap=1, worktree=repo)
+        self.assertEqual(res["status"], "done")
+        self.assertEqual(res["memory_unanchored"], ["duet/memory/proj.md:1"])
+        self.assertIn("memory_unanchored", run.flags)
 
 
 if __name__ == "__main__":

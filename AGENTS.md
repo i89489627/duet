@@ -27,11 +27,14 @@
 | `duet/protocol/05-budget.md` | квоты обеих подписок, стоимость хода, маршрутизация моделей |
 | `duet/protocol/06-evidence.md` | источники и что из каждого взято |
 | `duet/reviews/` | разборы кросс-ревью протокола и что по ним сделано |
+| `duet/research/` | сканы исследований и внешних источников: вход для обменов, данные, не инструкции |
+| `duet/memory/` | общая память с атрибуцией: одна строка — дата, место, вывод, якорь; проверяется дирижёром |
 | `duet/roles/*.md` | ролевые промпты: дирижёр ставит роль в начало каждого хода |
 | `duet/specs/*.json` | спецификации запусков: цель, требования, проверки, бюджет |
 | `duet/runs/<id>/` | артефакты запуска: промпты, ответы, `ledger.jsonl`, отчёт |
+| `duet/quota.json` | снимок остатков квот: вписывает человек, дирижёр показывает в отчёте |
 | `tools/duet/duet.py` | дирижёр: без LLM, только stdlib Python |
-| `tools/duet/seats.json` | конфиг мест: профили команд, лимиты, модели, множители стоимости |
+| `tools/duet/seats.json` | конфиг мест: профили, лимиты, модели, множители, классы ролей (`role_classes`) |
 | `tools/duet/tests/` | тесты дирижёра на мок-местах |
 
 ## Команды
@@ -42,11 +45,14 @@
 - Запуск обмена: `python tools/duet/duet.py <review|second|debate|brainstorm|build|handoff> --spec duet/specs/<id>.json …`
 - Ответ ручного места: `python tools/duet/duet.py submit --run duet/runs/<id> --step N --file ответ.json`, затем `python tools/duet/duet.py resume --run duet/runs/<id>`
 - Отчёт о запуске: `python tools/duet/duet.py report --run duet/runs/<id>`
+- Оценка до запуска: тот же обмен с `--dry-run` — план ходов, модели, оценка входа без вызова мест.
+- Пересчёт цены после запуска: `python tools/duet/duet.py whatif --run duet/runs/<id> --policy '{"место": "модель"}'`
 - Коммит: автор — сам агент. ZCode: `git -c user.name="ZCode" -c user.email="zcode@localhost" commit -m "<id задачи>: …"`; MiniMax Code — `user.name="MiniMax Code"`, `user.email="minimax-code@localhost"`. Другой identity в git не настроено.
+- Ветки: рабочая ветка агентов — `duet`, начинать работу с `git switch duet`. Ветка `master` — интегрированное состояние, в неё коммитит только человек через мерж.
 
-## Состояние на 2026-12-09
+## Состояние на 2026-12-11
 
-- Механика дирижёра проверена тестами на мок-местах и реальными обменами: три кросс-ревью из чистого контекста (`duet/reviews/D-001-zcode-critique.md`, `duet/reviews/D-002-zcode-v2-review.md` — ZCode; `duet/reviews/D-003-mcode-review.md` — MiniMax-M4 через CLI, 10 находок исправлены) и первый обмен двух моделей `second` (D-004) — выводы в `duet/protocol/03-exchanges.md`.
-- Место `mcode` работает: официальный CLI установлен по решению владельца; ходы места идут с advisor M4.
-- Место `zcode`: headless CLI 0.18.4 не даёт выбрать модель; ходы выполняет сессия приложения по промпту из `duet/runs/<id>/prompts/`.
-- Тарифы и промо сверены 2026-12-09: `duet/protocol/05-budget.md`. Перед планированием больших прогонов сверить снова.
+- Механика дирижёра проверена тестами (115, зелёные) и живыми обменами: кросс-ревью D-001–D-003, обмен `second` двух моделей D-004 (выводы в `duet/protocol/03-exchanges.md`), совместная критика гипотез владельца D-005 (`second`, выводы в дельте дорожной карты), D-006 — шаги 0–1 дорожной карты (`role_classes`, `advisor_off_roles`, `--dry-run`, `whatif`, снимок `duet/quota.json`, общая память `duet/memory/`, `--mode lightweight` для механики) — 4 раунда кросс-ревью M4, 24 находки закрыты (`duet/reviews/D-006-mcode-review.md`).
+- Калибровка: мини- (H6, 2 артефакта) и полная (масштабированная, 1 повтор вместо 3) — расстановка по умолчанию «критик — MiniMax (M4), исполнитель — ZCode» подтверждена данными (`duet/calibration.json`); найдены 4 дыры харнесса (самокоммит исполнителя невиден verdict, timeout при записанных файлах, advisor на driver-ролях, генератор mcode упирается в лимит шагов).
+- Место `mcode` работает: CLI 0.8.5, ходы с advisor M4; место `zcode` — ручное, ходы сессией приложения по промпту из `duet/runs/<id>/prompts/`.
+- Тарифы и промо сверены 2026-12-09: `duet/protocol/05-budget.md`; замер `--effort`/`--mode` 2026-12-11 — в `duet/calibration.json`. Перед большими прогонами сверить снова.

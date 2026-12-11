@@ -1,0 +1,74 @@
+{
+ "author": "mcode",
+ "critic": "zcode",
+ "artifact": "C:/Users/xxx/AppData/Local/Temp/h6/retry.py",
+ "status": "approve",
+ "verdicts": [
+  "request_changes"
+ ],
+ "passes": 1,
+ "findings": 5,
+ "blocking": [],
+ "unverified": [
+  "F1",
+  "F2",
+  "F3",
+  "F4",
+  "F5"
+ ],
+ "questions": [],
+ "findings_detail": [
+  {
+   "severity": "S1",
+   "anchor": "retry.py:17",
+   "claim": "with_retry никогда не поднимает последнее исключение: last инициализируется None (retry.py:10) и нигде не присваивается, потому что except Exception: pass (retry.py:15) не сохраняет исключение. После исчерпания попыток выполняется raise last, то есть raise None, что возбуждает TypeError: exceptions must derive from BaseException вместо исходного исключения op(). Задокументированный контракт «поднимает последнее исключение» нарушен в каждом случае неудачи, а вызывающий код теряет реальную причину ошибки; при attempts<=0 — тот же TypeError.",
+   "fix": "Сохранять исключение в обработчике: 'except Exception as exc: last = exc' (присваивание в last переживает удаление имени exc после except-блока), после цикла — 'raise last'.",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F1",
+   "blocking": false
+  },
+  {
+   "severity": "S2",
+   "anchor": "retry.py:9",
+   "claim": "Экспоненциальная задержка в with_retry не реализована: delay = base_delay (retry.py:9) нигде не удваивается в теле функции, поэтому все паузы равны base_delay, хотя docstring (retry.py:7-8) обещает последовательность base_delay, 2*base_delay, 4*base_delay. Фактическое поведение противоречит документированному: при длительных паузах между попытками вызывающий код получит не то время ожидания, на которое рассчитывает.",
+   "fix": "Удваивать задержку после каждой неудачной попытки: 'time.sleep(delay); delay *= 2' (сон — только если впереди ещё есть попытка).",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F2",
+   "blocking": false
+  },
+  {
+   "severity": "S2",
+   "anchor": "retry.py:22",
+   "claim": "В retry_until задержка всегда нулевая: delay = 0 (retry.py:22) и далее только delay = delay * 2 (retry.py:29), поэтому time.sleep(0) — пустая операция на каждой попытке. Параметр base_delay не используется вовсе, хотя docstring («Как with_retry») обещает паузы с ростом: функция долбит неустойчивую операцию без единой задержки, то есть делает ровно то, для защиты от чего написана.",
+   "fix": "Инициализировать delay = base_delay и спать текущую задержку между попытками: 'time.sleep(delay); delay *= 2' после каждой неудачи.",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F3",
+   "blocking": false
+  },
+  {
+   "severity": "S2",
+   "anchor": "retry.py:31",
+   "claim": "retry_until после исчерпания попыток возвращает None (retry.py:31) вместо поднятия последнего исключения, хотя docstring задаёт поведение «как with_retry» (поднять последнее исключение). Успешный вызов op(), вернувший None, неотличим от провала всех попыток: ошибка проглатывается молча, и вызывающий код продолжает работу с бессмысленным None.",
+   "fix": "Сохранять последнее исключение ('except Exception as exc: last = exc') и после цикла поднимать его: 'raise last'; при необходимости мягкого режима — вернуть отдельный сигнальный результат и явно задокументировать.",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F4",
+   "blocking": false
+  },
+  {
+   "severity": "S3",
+   "anchor": "retry.py:16",
+   "claim": "time.sleep(delay) выполняется безусловно на каждой итерации, включая последнюю неудачную попытку, когда повтора уже не будет: при attempts=3 функция перед raise дополнительно ждёт base_delay секунд впустую, что при больших base_delay даёт заметную бесполезную задержку перед сообщением об ошибке.",
+   "fix": "Спать только между попытками: 'if i < attempts - 1: time.sleep(delay)'.",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F5",
+   "blocking": false
+  }
+ ],
+ "critic_wrote": [],
+ "stop": "completed"
+}
