@@ -1651,6 +1651,87 @@ class ReviewFull(Base):
         self.assertEqual(res["status"], "budget:time")
         self.assertEqual(again.calls, [])  # ход не начинался
 
+
+class Cast(Base):
+    """Обмен cast: раскладку предлагают оба места, сводит код, применяет владелец (шаг 2 из D-005)."""
+
+    def proposal(self, **kw):
+        p = {"executor": "A", "critic": "B", "mechanic": "B",
+             "strong_roles": ["redteam.md"], "lightweight_roles": ["score-options.md"],
+             "reason": "по калибровке", "confidence": 0.6}
+        p.update(kw)
+        return J(p)
+
+    def test_agreement(self):
+        self.steps(self.proposal(), self.proposal())
+        run, res = self.run_exchange(duet.exchange_cast)
+        self.assertEqual(res["status"], "done")
+        self.assertEqual(res["agreed"]["executor"], "A")
+        self.assertEqual(len(res["disagreements"]), 0)
+        self.assertTrue((run.dir / "cast.md").exists())
+
+    def test_disagreement_goes_to_human(self):
+        self.steps(self.proposal(), self.proposal(critic="A", executor="B", mechanic="A"))
+        _, res = self.run_exchange(duet.exchange_cast)
+        self.assertEqual(res["status"], "done")
+        keys = {d["key"] for d in res["disagreements"]}
+        self.assertEqual(keys, {"executor", "critic", "mechanic"})
+
+    def test_unknown_seat_is_invalid(self):
+        self.steps(self.proposal(executor="C"), self.proposal())
+        _, res = self.run_exchange(duet.exchange_cast)
+        self.assertEqual(res["status"], "escalate")
+        self.assertEqual(res["invalid"][0]["unknown_seats"], ["C"])
+
+    def test_critic_equal_executor_flagged(self):
+        self.steps(self.proposal(critic="A"), self.proposal())
+        _, res = self.run_exchange(duet.exchange_cast)
+        self.assertTrue(any(d.get("note") for d in res["disagreements"]))
+
+
+class Gc(Base):
+    """gc: уборка следов завершённых запусков — только по --yes, улики без --purge остаются."""
+
+    def finished_run(self, name="t"):
+        run = duet.Run(self.spec, self.cfg, name)
+        (run.dir / "result.json").write_text(json.dumps({"status": "done"}), encoding="utf-8")
+        return run
+
+    def test_shows_candidates_and_keeps_files_without_yes(self):
+        run = self.finished_run()
+        wt = duet.ROOT.parent / f"{duet.ROOT.name}-wt" / "zcode" / run.id
+        wt.mkdir(parents=True)
+        (wt / "f.txt").write_text("x", encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["gc"])
+        self.assertEqual(rc, 0)
+        self.assertIn(run.id, buf.getvalue())
+        self.assertTrue(wt.exists())      # без --yes ничего не удалено
+        self.assertTrue(run.dir.exists())
+
+    def test_yes_removes_worktrees_keeps_evidence(self):
+        run = self.finished_run()
+        wt = duet.ROOT.parent / f"{duet.ROOT.name}-wt" / "zcode" / run.id
+        wt.mkdir(parents=True)
+        (wt / "f.txt").write_text("x", encoding="utf-8")
+        await_run = duet.Run(self.spec, self.cfg, "t-await")
+        (await_run.dir / "prompts" / "001-zcode-second-review.await.json").write_text("{}", encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            duet.main(["gc", "--yes"])
+        self.assertFalse(wt.exists())                 # дерево убрано
+        self.assertTrue(run.dir.exists())             # улики без --purge остаются
+        self.assertTrue(await_run.dir.exists())       # ждущий человека запуск не тронут
+        self.assertIn("сохранены", buf.getvalue())    # и дирижёр об этом говорит
+
+    def test_purge_removes_run_dir(self):
+        run = self.finished_run()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            duet.main(["gc", "--yes", "--purge"])
+        self.assertFalse(run.dir.exists())
+
     def test_timeout_still_verifies_work(self):
         """Сорвавшийся по таймауту ход, оставший работу в дереве: зелёные проверки дают done (H-CAL-2)."""
         repo = self.git_repo()

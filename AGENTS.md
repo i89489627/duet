@@ -42,7 +42,8 @@
 Из корня репозитория, интерпретатор `python` (не `python3`: на этой машине это заглушка Microsoft Store).
 
 - Тесты дирижёра: `python -m unittest discover -s tools/duet/tests -t .`
-- Запуск обмена: `python tools/duet/duet.py <review|second|debate|brainstorm|build|handoff> --spec duet/specs/<id>.json …`
+- Запуск обмена: `python tools/duet/duet.py <review|second|debate|brainstorm|build|handoff|cast> --spec duet/specs/<id>.json …`; `cast` — оба места предлагают раскладку, применяет владелец.
+- Уборка завершённых запусков (владелец): `python tools/duet/duet.py gc [--yes] [--purge]` — без `--yes` только показывает кандидатов; `--purge` стирает и улики в `duet/runs`.
 - Ответ ручного места: `python tools/duet/duet.py submit --run duet/runs/<id> --step N --file ответ.json`, затем `python tools/duet/duet.py resume --run duet/runs/<id>`
 - Отчёт о запуске: `python tools/duet/duet.py report --run duet/runs/<id>`
 - Оценка до запуска: тот же обмен с `--dry-run` — план ходов, модели, оценка входа без вызова мест.

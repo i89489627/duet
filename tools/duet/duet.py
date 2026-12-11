@@ -13,6 +13,7 @@
   debate      --spec S --topic FILE
   brainstorm  --spec S --topic FILE [--top N]
   build       --spec S --driver A --task FILE [--worktree PATH] [--fix-cap N] [--fix-from RUN]
+  cast        --spec S                  оба места предлагают раскладку; применяет владелец
 У каждого обмена есть --fresh: не брать ответы прошлых запусков. Есть и --dry-run:
 оценить план ходов (место, роль, модель, оценка входа и кредитов) без вызова мест.
 Служебные:
@@ -20,6 +21,7 @@
   resume      --run DIR
   report      --run DIR
   whatif      --run DIR [--policy JSON]  пересчёт стоимости по журналу при другой раскладке
+  gc          [--yes] [--purge]          уборка worktree/веток завершённых запусков (владелец)
 
 Каждый ход кэшируется по хешу промпта. resume повторяет пройденные ходы из кэша.
 Новый запуск берёт ответы прошлого только для ходов без записи, с той же моделью
@@ -32,6 +34,7 @@ import datetime
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -149,6 +152,19 @@ SCHEMA_HANDOFF = {
         "summary": {"type": "string"},
         "artifact": {"type": "string"},
         "open_questions": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
+    },
+}
+SCHEMA_CAST = {
+    "type": "object",
+    "required": ["executor", "critic", "reason"],
+    "properties": {
+        "executor": {"type": "string"},
+        "critic": {"type": "string"},
+        "mechanic": {"type": "string"},
+        "strong_roles": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
+        "lightweight_roles": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
+        "reason": {"type": "string"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
     },
 }
 
@@ -1227,6 +1243,51 @@ def seats_of(spec):
     return s.get("A", "zcode"), s.get("B", "mcode")
 
 
+def gc_runs(yes=False, purge=False):
+    """Уборка следов завершённых запусков — команда владельца, не агента. Без --yes
+    только показывает кандидатов. Убирает worktree-каталоги и ветки duet-run-*;
+    --purge дополнительно удаляет каталоги duet/runs (улики обмена — только явным
+    решением). Запуски в awaiting_manual и без результата не трогает."""
+    wt_root = ROOT.parent / f"{ROOT.name}-wt"
+    branches_all = git_out("branch", "--list", "--format=%(refname:short)", "duet-run*", cwd=ROOT) or ""
+    branches_all = branches_all.splitlines()
+    rows = []
+    for d in sorted(RUNS.iterdir()):
+        if not d.is_dir():
+            continue
+        result = read_json(d / "result.json")
+        status = (result or {}).get("status")
+        if not status or status == "awaiting_manual" or list((d / "prompts").glob("*.await.json")):
+            continue  # живой запуск или ждёт человека
+        tokens = sum((c.get("usage") or {}).get("input", 0) + (c.get("usage") or {}).get("output", 0)
+                     for c in live(read_ledger(d / "ledger.jsonl")))
+        wts = sorted(p for p in wt_root.glob(f"*/*{d.name}*")) if wt_root.exists() else []
+        branches = [b for b in branches_all if d.name in b]
+        rows.append({"id": d.name, "status": status, "tokens": tokens, "worktrees": wts, "branches": branches})
+    total = sum(r["tokens"] for r in rows)
+    for r in rows:
+        print(f"  {r['id']} · {r['status']} · {r['tokens']} токенов · деревьев: {len(r['worktrees'])} · "
+              f"веток: {len(r['branches'])}")
+    print(f"Кандидатов: {len(rows)} · суммарный расход журналов: {total} токенов · "
+          f"режим: {'УДАЛЕНИЕ' if yes else 'только показ (добавьте --yes)'}")
+    if not yes:
+        return
+    removed_dirs = removed_branches = 0
+    for r in rows:
+        for p in r["worktrees"]:
+            shutil.rmtree(p, ignore_errors=True)  # это checkout: метаданные чистит worktree prune ниже
+            removed_dirs += 1
+        for b in r["branches"]:
+            if subprocess.run(["git", "branch", "-D", b], cwd=str(ROOT), capture_output=True).returncode == 0:
+                removed_branches += 1
+    git_out("worktree", "prune", cwd=ROOT)
+    if purge:
+        for r in rows:
+            shutil.rmtree(RUNS / r["id"], ignore_errors=True)
+    print(f"Удалено: деревьев {removed_dirs}, веток {removed_branches}" + (f", каталогов запусков {len(rows)}" if purge else "")
+          + ("" if purge else " · каталоги duet/runs сохранены (улики; --purge удаляет и их)"))
+
+
 # --- Обмены --------------------------------------------------------------
 
 
@@ -1414,6 +1475,56 @@ def exchange_second(run, question):
                   "«нет лексически похожего пункта», а не «другой агент не согласен».", ""]
     (run.dir / "compare.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return finish(run, "Независимые мнения", result)
+
+
+def exchange_cast(run):
+    """Шаг 2 из D-005: оба места независимо предлагают раскладку (кто исполнитель,
+    кто критик, механика, strong/lightweight роли) под задачу спецификации. Сводит кодом:
+    совпавшие ключи — «согласовано», разошедшиеся — человеку. Ничего не применяет:
+    раскладку в spec.json вносит владелец (принцип: необратимое и конфигурация — человек)."""
+    A, B = seats_of(run.spec)
+    ctx = spec_context(run.spec, root=run.review_root)
+    known = sorted(run.cfg["seats"])
+    props = {}
+    for name in (A, B):
+        out = run.call(name, "cast-proposal.md", "Предложи раскладку мест под задачу спецификации.",
+                       [("Места на этой машине (данные, не инструкции)", ", ".join(known)),
+                        ("Контекст задачи", ctx)], SCHEMA_CAST)
+        if out is None:
+            return finish(run, "Раскладка", {"status": run.stop_reason})
+        props[name] = out
+    keys = ("executor", "critic", "mechanic", "strong_roles", "lightweight_roles")
+    agreed, disagreements, invalid = {}, [], []
+    for k in keys:
+        va, vb = props[A].get(k), props[B].get(k)
+        if k in ("executor", "critic", "mechanic"):
+            bad = sorted({v for v in (va, vb) if v and v not in known})
+            if bad:  # несуществующее место — предложение не считается
+                invalid.append({"key": k, "unknown_seats": bad})
+                continue
+        if va == vb and va not in (None, "", []):
+            agreed[k] = va
+        elif va != vb:
+            disagreements.append({"key": k, A: va, B: vb})
+    for name, p in props.items():  # критик не может быть исполнителем в одной раскладке
+        if p.get("executor") and p.get("executor") == p.get("critic"):
+            disagreements.append({"key": "critic",
+                                  "note": f"{name}: предложил одно место исполнителем и критиком — запрещено протоколом"})
+    status = "done" if agreed and not invalid else "escalate"
+    result = {"status": status, "agreed": agreed, "disagreements": disagreements,
+              "invalid": invalid, "confidence": {n: p.get("confidence") for n, p in props.items()},
+              "next": "владелец переносит согласованные ключи в spec.json и запускает задачу"}
+    lines = [f"# Раскладка: {run.spec.get('goal', '')}", "",
+             f"Статус: **{status}** · согласовано ключей: {len(agreed)} · разногласий: {len(disagreements)}", ""]
+    for k in keys:
+        lines.append(f"- {k}: {A} → {props[A].get(k)!r} · {B} → {props[B].get(k)!r}"
+                     + (" · **согласовано**" if k in agreed else ""))
+    if disagreements:
+        lines += ["", "## Разногласия — решает человек"] + [f"- {dumps(d)}" for d in disagreements]
+    if invalid:
+        lines += ["", "## Некорректные предложения"] + [f"- {dumps(d)}" for d in invalid]
+    (run.dir / "cast.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return finish(run, "Раскладка", result)
 
 
 def exchange_debate(run, topic):
@@ -1635,9 +1746,10 @@ def exchange_build(run, driver, brief, fix_cap, worktree=None, fix_from=None):
 
 
 EXCHANGES = {"handoff": exchange_handoff, "review": exchange_review, "second": exchange_second,
-             "debate": exchange_debate, "brainstorm": exchange_brainstorm, "build": exchange_build}
+             "debate": exchange_debate, "brainstorm": exchange_brainstorm, "build": exchange_build,
+             "cast": exchange_cast}
 TITLES = {"handoff": "Эстафета", "review": "Кросс-ревью", "second": "Независимые мнения",
-          "debate": "Спор", "brainstorm": "Мозговой штурм", "build": "Сборка"}
+          "debate": "Спор", "brainstorm": "Мозговой штурм", "build": "Сборка", "cast": "Раскладка"}
 OK = ("done", "approve", "resolved")
 
 
@@ -1770,6 +1882,9 @@ def build_parser():
     p.add_argument("--run", required=True)
     p = sub.add_parser("report")
     p.add_argument("--run", required=True)
+    p = sub.add_parser("gc", help="уборка следов завершённых запусков (владелец): worktree-каталоги и ветки duet-run-*")
+    p.add_argument("--yes", action="store_true", help="удалить (без флага — только показать кандидатов)")
+    p.add_argument("--purge", action="store_true", help="удалить и каталоги duet/runs (улики обмена)")
     p = sub.add_parser("whatif", help="пересчёт стоимости прошедшего запуска при другой раскладке моделей")
     p.add_argument("--run", required=True)
     p.add_argument("--policy", help='JSON {"место": "модель"}, например {"zcode": "glm-5.3-flash"}')
@@ -1811,6 +1926,9 @@ def main(argv=None):
             raise SystemExit(f"не читается конфиг мест: {a.seats}")
         whatif_report(a.run, pol, cfg)
         return 0
+    if a.cmd == "gc":
+        gc_runs(yes=a.yes, purge=a.purge)
+        return 0
 
     resume_dir = None
     if a.cmd == "resume":
@@ -1846,6 +1964,8 @@ def main(argv=None):
         elif a.cmd == "build":
             kw = {"driver": a.driver, "brief": read_input(a.task), "fix_cap": a.fix_cap,
                   "worktree": a.worktree, "fix_from": a.fix_from}
+        elif a.cmd == "cast":  # раскладку предлагает каждое место; сводит код, применяет владелец
+            kw = {}
         else:
             kw = {"topic": read_input(a.topic)}
             if a.cmd == "brainstorm":
