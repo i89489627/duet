@@ -338,6 +338,29 @@ def expand(argv, mapping):
     return out
 
 
+def seat_overhead(seat, role):
+    """Постоянная цена входа места на роли: в lightweight-режиме scaffolding CLI в разы
+    меньше (замер 2026-12-11: 975 против 17,9 тыс. токенов входа) — иначе оценка хода
+    и план dry-run завышают цену механических ходов на ~15 тыс. токенов (D-006, F3-IV)."""
+    if role in (seat.get("lightweight_roles") or ()):
+        return seat.get("session_overhead_lightweight", 1000 if seat.get("usage_json") else 0)
+    return seat.get("session_overhead", 16000 if seat.get("usage_json") else 0)
+
+
+def validate_role_classes(cfg):
+    """role_classes в seats.json: ключи mechanic/strong, значения — списки строк. Строка
+    вместо списка развалилась бы в set() на символы, null уронил бы дирижёр: конфиг,
+    объявленный «не кодом», молча ломал бы маршрутизацию моделей (D-006, F5-IV)."""
+    classes = cfg.get("role_classes")
+    if classes is None:
+        return
+    if not isinstance(classes, dict) or set(classes) - {"mechanic", "strong"}:
+        raise SystemExit('seats.json: role_classes — объект с ключами "mechanic" и "strong"')
+    for kind, roles in classes.items():
+        if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles):
+            raise SystemExit(f'seats.json: role_classes.{kind} — список строк, получено {roles!r}')
+
+
 def seat_argv(seat, role, write):
     """Команда места для роли и с вырезанным --advisor там, где место просит его не
     включать: advisor тратит квоту сильной модели даже на механической роли."""
@@ -892,6 +915,7 @@ class Run:
             tail = (tail or TAIL) + "\n\n" + WRITE_RULES + f"\n\nРабочий каталог: `{cwd}`. Файлы меняй только в нём."
         model = pick_model(seat, role, now=self.started, strong=self.spec.get("strong_roles", ()),
                            classes=self.cfg.get("role_classes"))
+        ctxmode = ["--mode", "lightweight"] if role in (seat.get("lightweight_roles") or ()) else []
         prompt, hits = scrub(build_prompt(role, brief, inputs, schema, tail))
         masked = bool(hits)
         if masked:
@@ -906,8 +930,7 @@ class Run:
         cache = self.dir / "outputs" / f"{stem}.json"
         base = {"n": n, "seat": seat_name, "role": Path(role).stem, "prompt": pfile.name}
         if self.dry:  # оценка без вызова места: в кэш и журнал не пишется, квоту не тратит
-            est_in = int(len(prompt) * seat.get("chars_per_token", CHARS_PER_TOKEN)) \
-                + seat.get("session_overhead", 16000 if seat.get("usage_json") else 0)
+            est_in = int(len(prompt) * seat.get("chars_per_token", CHARS_PER_TOKEN)) + seat_overhead(seat, role)
             rec = {**base, "model": model, "model_cfg": model, "status": "dry", "t": time.time(),
                    "seconds": 0, "usage": {"input": est_in, "output": seat.get("est_output_tokens", 4000),
                                            "cache": 0}, "dry": True,
@@ -933,7 +956,7 @@ class Run:
             self.calls.append(rec)
             self.log(rec)
             return saved["parsed"] if not saved.get("errors") else self.invalid(saved["errors"])
-        est_in = int(len(prompt) * seat.get("chars_per_token", CHARS_PER_TOKEN)) + seat.get("session_overhead", 16000 if seat.get("usage_json") else 0)
+        est_in = int(len(prompt) * seat.get("chars_per_token", CHARS_PER_TOKEN)) + seat_overhead(seat, role)
         floor = int(est_in * 1.3) + seat.get("step_tokens", 6000)
         if not self.budget_left(floor, seat_name):
             return None
@@ -947,8 +970,9 @@ class Run:
             "timeout": str(seat.get(f"timeout_{Path(role).stem}") or seat.get("timeout", "180s")),  # роли можно дать свой срок
             "model": ["--model", model] if model else [],
             "advisor": seat.get("advisor") or "off",  # exec не наследует advisor приложения: только флагом
-            # контекстный режим места: механическим ролям — lightweight (замер 2026-12-11: вход 975 против 17,9 тыс. токенов)
-            "ctxmode": "lightweight" if role in (seat.get("lightweight_roles") or ()) else "standard",
+            # контекстный режим: механическим ролям — lightweight (замер 2026-12-11: вход 975 против 17,9 тыс.);
+            # стандартным ролям флаг не подставляется вовсе — значение не из замера (D-006, F1-IV)
+            "ctxmode": ctxmode,
             "session": ["--session", self.sessions[seat_name]] if resume else [],
         })
         await_file = self.dir / "prompts" / f"{stem}.await.json"
@@ -1130,16 +1154,16 @@ def dry_over_budget(run):
             limit = b.get(f"max_tokens_{key}")
             if limit is None or key in said:
                 continue
-            if isinstance(limit, dict):  # окна по местам: у подписок разные квоты
+            if isinstance(limit, dict):  # окна по местам: у подписок разные квоты; у каждого места свой статус
                 name, lim = c["seat"], limit.get(c["seat"])
-                if lim is None:
+                if lim is None or (key, name) in said:
                     continue
                 skip = run.cfg["seats"].get(name, {}).get(f"window_{key}_excludes", ())
                 used = (run.window_spent(hours_of[key], name, skip) + run.spent(name, skip)
                         + sum(x["floor"] for x in run.plan[:i] if x["seat"] == name))
                 if used > lim:
                     over.append(f"{where}: окно {key} места {name}: {used} > {lim} токенов")
-                    said.add(key)
+                    said.add((key, name))  # превышение у одного места не гасит окно другого (D-006, F2-IV)
             elif run.window_spent(hours_of[key]) + spent > limit:
                 over.append(f"{where}: окно {key}: {run.window_spent(hours_of[key]) + spent} > {limit} токенов")
                 said.add(key)
@@ -1726,6 +1750,7 @@ def main(argv=None):
     cfg = read_json(a.seats)
     if not cfg:
         raise SystemExit(f"не читается конфиг мест: {a.seats}")
+    validate_role_classes(cfg)
     if a.cmd == "review" and a.root:
         spec["review_root"] = str(Path(a.root).resolve())
     RUNS.mkdir(parents=True, exist_ok=True)

@@ -1213,14 +1213,77 @@ class SeatArgv(Base):
         self.assertEqual(duet.seat_argv(seat, "score-options.md", write=True), ["x", "{model}"])
 
     def test_ctxmode_placeholder(self):
-        """--mode {ctxmode} подставляет lightweight ролям из lightweight_roles, остальным standard."""
-        seat = {"cmd": ["x", "--mode", "{ctxmode}", "{model}"], "lightweight_roles": ["score-options.md"]}
+        """--mode {ctxmode} разворачивается в lightweight только ролям из lightweight_roles;
+        стандартным ролям флаг не подставляется вовсе (D-006, F1-IV)."""
+        seat = {"cmd": ["x", "{ctxmode}", "{model}"], "lightweight_roles": ["score-options.md"]}
         self.assertEqual(duet.expand(duet.seat_argv(seat, "score-options.md", write=False),
-                                     {"ctxmode": "lightweight", "model": "m"}),
+                                     {"ctxmode": ["--mode", "lightweight"], "model": "m"}),
                          ["x", "--mode", "lightweight", "m"])
         self.assertEqual(duet.expand(duet.seat_argv(seat, "redteam.md", write=False),
-                                     {"ctxmode": "standard", "model": "m"}),
-                         ["x", "--mode", "standard", "m"])
+                                     {"ctxmode": [], "model": "m"}),
+                         ["x", "m"])  # без флага: значение standard не из замера
+
+    def test_real_mcode_template_ctxmode(self):
+        """Реальный шаблон mcode из seats.json: стандартные роли идут без --mode,
+        механика — с --mode lightweight (сборка через expand, как в Run.call)."""
+        cfg = json.loads((HERE.parent / "seats.json").read_text(encoding="utf-8"))
+        cmd = cfg["seats"]["mcode"]["cmd_read"]
+        base = {"cwd": "C:/wt", "prompt_file": "C:/p.md", "schema": "C:/s.json", "max_steps": "4",
+                "timeout": "60s", "model": ["--model", "minimax/MiniMax-M3.1-Flash"], "session": [],
+                "advisor": cfg["seats"]["mcode"]["advisor"]}
+        lw = duet.expand(cmd, dict(base, ctxmode=["--mode", "lightweight"]))
+        st = duet.expand(cmd, dict(base, ctxmode=[]))
+        self.assertEqual(lw[lw.index("--mode") + 1], "lightweight")
+        self.assertNotIn("--mode", st)
+        self.assertIn("--advisor", st)  # на second-review advisor остаётся
+
+    def test_seat_overhead_depends_on_mode(self):
+        """Оценка входа механической роли в lightweight ниже, чем у той же роли без него (D-006, F3-IV)."""
+        heavy = duet.seat_overhead({"usage_json": True}, "score-options.md")
+        light = duet.seat_overhead({"usage_json": True, "lightweight_roles": ["score-options.md"]}, "score-options.md")
+        self.assertEqual((heavy, light), (16000, 1000))
+        self.assertEqual(duet.seat_overhead({"usage_json": True}, "redteam.md"), 16000)
+
+    def test_role_classes_validated(self):
+        """Строка или null в role_classes — понятная ошибка конфига, а не молчаливая поломка маршрута (D-006, F5-IV)."""
+        duet.validate_role_classes({})
+        duet.validate_role_classes({"role_classes": {"mechanic": ["a.md"], "strong": ["b.md"]}})
+        with self.assertRaises(SystemExit):
+            duet.validate_role_classes({"role_classes": {"strong": "b.md"}})  # строка развалилась бы на символы
+        with self.assertRaises(SystemExit):
+            duet.validate_role_classes({"role_classes": {"strong": None}})
+        with self.assertRaises(SystemExit):
+            duet.validate_role_classes({"role_classes": {"fast": ["a.md"]}})  # неизвестный класс
+
+
+class DryOverBudget(Base):
+    """Симуляция бюджета в dry-run: словарные окна проверяются у каждого места независимо (D-006, F2-IV)."""
+
+    def test_dict_windows_checked_per_seat(self):
+        spec = {"budget": {"max_tokens_5h": {"A": 5000, "B": 20000}}}
+        plan = [{"seat": "A", "floor": 6000},   # ход 1: окно 5ч места A пробито
+                {"seat": "B", "floor": 1000},
+                {"seat": "B", "floor": 19500}]  # ход 3: окно 5ч места B пробито (сумма 20500 > 20000)
+
+        class FakeRun:
+            calls: list = []
+            cfg = {"seats": {"A": {}, "B": {}}}
+
+            def __init__(self, spec, plan):
+                self.spec, self.plan = spec, plan
+
+            def spent(self, seat=None, exclude=()):
+                return 0
+
+            def replayed(self):
+                return 0
+
+            def window_spent(self, hours, seat=None, exclude=()):
+                return 0
+
+        over = duet.dry_over_budget(FakeRun(spec, plan)).get("over_budget", "")
+        self.assertIn("окно 5h места A", over)
+        self.assertIn("окно 5h места B", over)  # превышение у A не гасило проверку B
 
 
 class Stub(Base):
