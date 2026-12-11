@@ -1,0 +1,15 @@
+{
+ "argv": [
+  "review",
+  "--spec",
+  "duet/specs/D-006-review.json",
+  "--author",
+  "zcode",
+  "--critic",
+  "mcode",
+  "--delta",
+  "C:/Users/xxx/AppData/Local/Temp/cast-calib.patch"
+ ],
+ "started": 1797021820.055365,
+ "dry": false
+}

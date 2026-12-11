@@ -1786,6 +1786,59 @@ class Gc(Base):
             duet.main(["gc", "--yes", "--purge"])
         self.assertFalse(run.dir.exists())
 
+
+class MemoryV2(Base):
+    """memory_findings: приписываются только строки, добавленные за ход; якоря без расширения (REVIEW-FULL-VI)."""
+
+    def test_only_added_lines_attributed(self):
+        repo = self.git_repo()
+        (repo / "duet" / "memory").mkdir(parents=True)
+        (repo / "tools").mkdir()
+        (repo / "tools" / "x.py").write_text("a\n", encoding="utf-8")
+        f = repo / "duet" / "memory" / "p.md"
+        f.write_text("2026-12-11 · zcode · старая запись без якоря\n", encoding="utf-8")
+        self.git_commit(repo, "add", "duet/memory/p.md")
+        self.git_commit(repo, "commit", "-m", "mem")
+        base = duet.git_out("rev-parse", "HEAD", cwd=repo)
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write("2026-12-11 · zcode · новая запись с якорем tools/x.py:1\n"
+                     "2026-12-11 · zcode · новая запись без якоря\n")
+        self.assertEqual(duet.memory_findings(repo, ["duet/memory/p.md"], base=base),
+                         ["duet/memory/p.md:3"])  # старая строка (1) — не на счёт этого хода
+        self.assertEqual(duet.memory_findings(repo, ["duet/memory/p.md"], base=""),
+                         ["duet/memory/p.md:1", "duet/memory/p.md:3"])  # без базы — старое поведение
+        self.assertEqual(duet.memory_findings(repo, ["duet/memory/p.md"]),  # без базы вообще
+                         ["duet/memory/p.md:1", "duet/memory/p.md:3"])
+
+    def test_anchor_without_extension(self):
+        """Якорь на файл без расширения (Makefile:2) валиден, если файл существует (F3-VI)."""
+        root = self.tmp
+        (root / "duet" / "memory").mkdir(parents=True)
+        (root / "Makefile").write_text("all:\n\techo ok\n", encoding="utf-8")
+        (root / "duet" / "memory" / "p.md").write_text(
+            "2026-12-11 · zcode · цель all описана | Makefile:2\n", encoding="utf-8")
+        self.assertEqual(duet.memory_findings(root, ["duet/memory/p.md"]), [])
+        (root / "duet" / "memory" / "q.md").write_text(
+            "2026-12-11 · zcode · встреча в 14:30 по теме\n", encoding="utf-8")  # время — не якорь
+        self.assertEqual(duet.memory_findings(root, ["duet/memory/q.md"]), ["duet/memory/q.md:1"])
+
+
+class SeatArgv2(Base):
+    """advisor_off_roles вырезает флаг в любой форме записи (REVIEW-FULL-VI, F4)."""
+
+    def test_prunes_literal_and_eq_forms(self):
+        seat = {"cmd_read": ["x", "--advisor", "minimax/MiniMax-M4", "--input", "-", "{model}"],
+                "advisor_off_roles": ["score-options.md"]}
+        self.assertNotIn("--advisor", duet.seat_argv(seat, "score-options.md", write=False))
+        seat2 = {"cmd_read": ["x", "--advisor=minimax/MiniMax-M4", "--input", "-"],
+                 "advisor_off_roles": ["score-options.md"]}
+        argv = duet.seat_argv(seat2, "score-options.md", write=False)
+        self.assertNotIn("--advisor=minimax/MiniMax-M4", argv)
+        self.assertIn("--input", argv)
+        # другие роли не тронуты — флаг остаётся в обеих формах
+        self.assertIn("--advisor", duet.seat_argv(seat, "redteam.md", write=False))
+        self.assertIn("--advisor=minimax/MiniMax-M4", duet.seat_argv(seat2, "redteam.md", write=False))
+
     def test_timeout_still_verifies_work(self):
         """Сорвавшийся по таймауту ход, оставший работу в дереве: зелёные проверки дают done (H-CAL-2)."""
         repo = self.git_repo()
