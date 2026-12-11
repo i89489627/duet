@@ -1,0 +1,13 @@
+{
+ "argv": [
+  "review",
+  "--spec",
+  "duet/specs/REVIEW-full.json",
+  "--author",
+  "zcode",
+  "--critic",
+  "mcode"
+ ],
+ "started": 1797017863.2964923,
+ "dry": false
+}
