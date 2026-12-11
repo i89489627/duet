@@ -1,5 +1,5 @@
 {
-  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в командах: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python}. cmd_read — роли без записи файлов, cmd_write — роли исполнителя. Лимит шагов можно задать роли отдельно: max_steps_<роль>. readonly_mode: false — у места нет режима «только чтение», тогда дирижёр даёт ему своё дерево на любую роль. window_5h_excludes / window_7d_excludes — модели, которые это окно подписки не тратят (M4 у MiniMax тратит только неделю). role_classes — раскладка ролей по классам моделей (mechanic/strong); без ключа действуют умолчания дирижёра, strong_roles в spec.json добавляет роль в strong на один запуск. advisor_off_roles у места — роли, на которых --advisor вырезается из команды (advisor тратит квоту сильной модели даже на дешёвом ходу). Ключ status дирижёр не читает.",
+  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в командах: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python} {ctxmode} (список-плейсхолдер: разворачивается в --mode lightweight для ролей из lightweight_roles, иначе исчезает). cmd_read — роли без записи файлов, cmd_write — роли исполнителя. Лимит шагов и время можно задать роли отдельно: max_steps_<роль>, timeout_<роль>. readonly_mode: false — у места нет режима «только чтение», тогда дирижёр даёт ему своё дерево на любую роль. window_5h_excludes / window_7d_excludes — модели, которые это окно подписки не тратят (M4 у MiniMax тратит только неделю). role_classes — раскладка ролей по классам моделей (mechanic/strong); без ключа действуют умолчания дирижёра, strong_roles в spec.json добавляет роль в strong на один запуск. advisor_off_roles у места — роли, на которых --advisor вырезается из команды (advisor тратит квоту сильной модели даже на дешёвом ходу). Оценки расхода: session_overhead / session_overhead_lightweight (вход в lightweight-режиме), chars_per_token, step_tokens, est_output_tokens — только для --dry-run и мест без usage_json. Ключ status дирижёр не читает.",
   "role_classes": {
     "mechanic": [
       "score-options.md"
@@ -61,7 +61,10 @@
         "M4"
       ],
       "advisor_off_roles": [
-        "score-options.md"
+        "score-options.md",
+        "driver-build.md",
+        "handoff-produce.md",
+        "handoff-continue.md"
       ],
       "lightweight_roles": [
         "score-options.md"
@@ -124,6 +127,8 @@
       "timeout_second-review": "900s",
       "max_steps_second-independent": 10,
       "timeout_second-independent": "480s",
+      "max_steps_brainstorm-feasible": 20,
+      "timeout_brainstorm-feasible": "420s",
       "hard_timeout": 1500,
       "advisor": "minimax/MiniMax-M4",
       "models": {

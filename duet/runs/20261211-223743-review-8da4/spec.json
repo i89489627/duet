@@ -1,0 +1,58 @@
+{
+ "id": "REVIEW-FULL",
+ "goal": "Полное ревью всего кода дирижёра «Дуэт» (не дельта): корректность, регрессии против протокола, безопасность, качество тестов.",
+ "requirements": [
+  "Ревью всего кода целиком, а не изменений: каждый файл артефакта читается целиком",
+  "Корректность: бюджеты, кэш ответов (sig/stamp), изоляция worktree, вердикты (done/no_changes/checks_tampered, самокоммиты), memory_findings, dry-run, whatif",
+  "Регрессии против протокола: принципы 01-principles.md и правила остановки 03-exchanges.md не нарушены кодом",
+  "Безопасность: секреты, инъекции через промпт/конфиг, пути вне дерева, shell-инъекции в checks",
+  "Качество тестов: какие ветки дирижёра не покрыты набором"
+ ],
+ "constraints": [
+  "Критик только читает",
+  "Находки без верного якоря не блокируют"
+ ],
+ "artifact_files": [
+  "tools/duet/duet.py",
+  "tools/duet/seats.json",
+  "tools/duet/mock_seat.py",
+  "tools/duet/tests/test_duet.py",
+  "duet/memory/README.md",
+  "duet/quota.json",
+  "duet/protocol/03-exchanges.md",
+  "duet/protocol/05-budget.md"
+ ],
+ "seats": {
+  "A": "zcode",
+  "B": "mcode"
+ },
+ "strong_roles": [
+  "second-review.md"
+ ],
+ "risk": "T1",
+ "budget": {
+  "max_calls": 1,
+  "max_tokens": 1800000,
+  "max_seconds": 1800
+ },
+ "checks": [
+  {
+   "id": "tests",
+   "cmd": [
+    "python",
+    "-B",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tools/duet/tests",
+    "-t",
+    "."
+   ],
+   "watch": [
+    "tools/duet/duet.py",
+    "tools/duet/tests/"
+   ]
+  }
+ ]
+}
