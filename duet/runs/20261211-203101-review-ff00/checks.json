@@ -1,0 +1,9 @@
+[
+ {
+  "id": "tests",
+  "ok": true,
+  "exit": 0,
+  "seconds": 56.2,
+  "tail": "eview-820a\r\nОстанов: completed\r\nХодов: 1 (из кэша: 1) · потрачено: 713 токенов\r\nМодели: B → manual\r\nСтатус: approve\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-pjoqi29y\\runs\\20261211-203132-second-1f26\r\nОстанов: awaiting_manual\r\nХодов: 1 (из кэша: 0) · потрачено: 120 токенов\r\nМодели: A → Mock-1\r\nСтатус: awaiting_manual\r\nпринято: 002-B-second-independent. Продолжите: python tools/duet/duet.py resume --run C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-pjoqi29y\\runs\\20261211-203132-second-1f26\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-g3cda6r3\\runs\\20261211-203133-debate-ad6c\r\nОстанов: awaiting_manual\r\nХодов: 1 (из кэша: 0) · потрачено: 120 токенов\r\nМодели: A → Mock-1\r\nСтатус: awaiting_manual\r\nпринято: 002-B-second-independent. Продолжите: python tools/duet/duet.py resume --run C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-g3cda6r3\\runs\\20261211-203133-debate-ad6c\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-g3cda6r3\\runs\\20261211-203133-debate-ad6c\r\nОстанов: budget:tokens\r\nХодов: 2 (из кэша: 2) · потрачено: 302120 токенов\r\nМодели: A → Mock-1; B → manual\r\nСтатус: budget:tokens\r\nЗапуск: C:\\Users\\xxx\\AppData\\Local\\Temp\\duet-test-jjgr3joy\\runs\\20261211-203137-second-3560\r\nОстанов: completed\r\nХодов: 0 (из кэша: 0) · потрачено: 0 токенов\r\nСтатус: conductor:error\r\n........................................................................................................\r\n----------------------------------------------------------------------\r\nRan 104 tests in 55.314s\r\n\r\nOK\r\n"
+ }
+]

@@ -1,0 +1,14 @@
+{
+ "argv": [
+  "review",
+  "--spec",
+  "duet/specs/D-006-review.json",
+  "--author",
+  "zcode",
+  "--critic",
+  "mcode",
+  "--delta",
+  "C:/Users/xxx/AppData/Local/Temp/D-006-fixes.patch"
+ ],
+ "started": 1797010261.3056567
+}

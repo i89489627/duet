@@ -1284,7 +1284,8 @@ class Credits(Base):
         self.assertAlmostEqual(out["credits_policy"], 0.6, places=2)
 
     def test_whatif_unknown_multipliers_are_not_summed(self):
-        """Политика на модель без множителей: итог «неизвестно», а не частичная сумма (D-006, F6)."""
+        """Смешанный запуск с политикой на одно место: итог политики «неизвестно»,
+        а не частичная сумма по месту с множителями (D-006, F3-II)."""
         run_dir = self.runs / "w-run2"
         run_dir.mkdir()
         rows = [{"n": 1, "seat": "A", "role": "second-independent", "model": "GLM-5.4",
@@ -1297,12 +1298,17 @@ class Credits(Base):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             duet.main(["whatif", "--run", str(run_dir), "--seats", str(seats),
-                       "--policy", '{"A": "minimax/MiniMax-M4"}'])
+                       "--policy", '{"A": "glm-5.3-flash"}'])
         out = json.loads(buf.getvalue())
-        self.assertIsNone(out["credits_policy"])          # ход A не пересчитан — частичная сумма молча не печатается
+        self.assertIsNone(out["credits_policy"])          # ход B (MiniMax) без множителей — частичной суммы нет
         self.assertEqual(out["unknown_policy_rows"], 1)
-        self.assertIsNone(out["credits_fact"])            # ход B (MiniMax) не имеет множителей и в факте
+        self.assertIsNone(out["credits_fact"])            # и в факте ход B не имеет множителей
         self.assertEqual(out["unknown_fact_rows"], 1)
+
+    def test_missing_check_cwd_is_conductor_error(self):
+        """Отсутствующий cwd проверки — ошибка окружения, а не красная проверка артефакта (D-006, F5-II)."""
+        with self.assertRaises(SystemExit):
+            duet.run_checks({"checks": [{"id": "c", "cmd": "exit 0", "cwd": "no/such/dir"}]}, root=self.tmp)
 
 
 class DryRunMore(Base):
@@ -1317,7 +1323,7 @@ class DryRunMore(Base):
         self.spec["checks"] = [{"id": "c", "cmd": "exit 1", "expect_exit": 0}]  # упала бы, будь запущена
         run, res = self.dry(duet.exchange_review, author="A", critic="B", artifact=str(self.art), delta=None)
         self.assertEqual(json.loads((run.dir / "checks.json").read_text(encoding="utf-8")), [])
-        self.assertEqual(res["status"], "approve")  # заглушка-вердикт approve: находок с якорями нет
+        self.assertEqual(res["status"], "dry_run")  # finish присваивает dry_run до записи артефактов (F6-II)
         self.assertEqual(len(run.plan), 1)
 
     def test_handoff_runs_no_checks_and_still_flags_memory(self):
@@ -1341,7 +1347,7 @@ class DryRunMore(Base):
         run = duet.Run(self.spec, self.cfg, "test")
         run.dry = True
         res = duet.exchange_build(run, "A", "задание", fix_cap=1, worktree=repo)
-        self.assertEqual(res["status"], "unverified")  # проверок в dry-run нет — статус не «done»
+        self.assertEqual(res["status"], "dry_run")  # проверки не запускались: план, а не сборка (F1/F6-II)
         self.assertEqual(json.loads((run.dir / "checks.json").read_text(encoding="utf-8")), [])
         self.assertEqual(len(run.plan), 1)
 
@@ -1362,6 +1368,46 @@ class DryRunMore(Base):
                             "--task", str(self.tmp / "nope.md"), "--worktree", str(self.tmp / "w"), "--dry-run"])
         self.assertEqual(rc, 2)  # dry-run не превращает ошибку дирижёра в «успешную оценку»
         self.assertIn("Статус: conductor:error", buf.getvalue())
+
+    def test_brainstorm_plan_reaches_redteam(self):
+        """Штурм в dry-run при --top 2 даёт полный план из 6 ходов, включая красную команду (D-006, F1-II)."""
+        spec, cfg, t = self.files()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["brainstorm", "--spec", spec, "--seats", cfg, "--topic", t, "--top", "2", "--dry-run"])
+        self.assertEqual(rc, 0)
+        self.assertIn("ход 6", buf.getvalue())
+        self.assertIn("redteam", buf.getvalue())
+
+    def test_review_dry_relative_artifact_isolated_critic(self):
+        """Изолированный критик, относительный артефакт, без --root: dry-run читает артефакт
+        из review_root/корня, а не из несозданного дерева критика (D-006, F2-II)."""
+        del self.spec["review_root"]
+        self.cfg["seats"]["B"]["isolated"] = True
+        run = duet.Run(self.spec, self.cfg, "test")
+        run.dry = True
+        res = duet.exchange_review(run, author="A", critic="B", artifact="artifact.md", delta=None)
+        self.assertEqual(res["status"], "dry_run")  # артефакт прочитан из корня, не conductor:error (F2-II)
+        self.assertEqual(len(run.plan), 1)
+
+    def test_dry_run_marked_in_state_and_artifacts(self):
+        """Каталог dry-run помечен dry: true в state.json; статус dry_run в result.json и отчёте (D-006, F4/F6-II)."""
+        spec, cfg, q = self.files()
+        duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q, "--dry-run"])
+        run_dir = sorted(self.runs.iterdir())[-1]
+        self.assertTrue(json.loads((run_dir / "state.json").read_text(encoding="utf-8"))["dry"])
+        self.assertEqual(json.loads((run_dir / "result.json").read_text(encoding="utf-8"))["status"], "dry_run")
+        self.assertIn("dry_run", (run_dir / "report.md").read_text(encoding="utf-8"))
+
+    def test_budget_window_warns(self):
+        """Предупреждение dry-run учитывает окна 5ч/неделя, а не только max_calls/max_tokens (D-006, F7-II)."""
+        self.spec["budget"]["max_tokens_5h"] = 1000
+        spec, cfg, q = self.files()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q, "--dry-run"])
+        self.assertEqual(rc, 0)
+        self.assertIn("окно 5h", buf.getvalue())
 
 
 class Quota(Base):

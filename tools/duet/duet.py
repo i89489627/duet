@@ -472,8 +472,10 @@ def run_checks(spec, root=None):
             out = (p.stdout + p.stderr).decode("utf-8", errors="replace")
         except subprocess.TimeoutExpired:
             rc, out = 124, "превышено время проверки"
-        except OSError as e:  # нет cwd (например, worktree не создан в dry-run) — известное состояние
-            rc, out = 127, f"проверка не выполнена: {e}"
+        except OSError as e:
+            # нет cwd — ошибка окружения (опечатка в checks[].cwd, пропавший --root), не дефект артефекта:
+            # красной проверкой она отправила бы исполнителя в платную починку чужой ошибки (D-006, F5-II)
+            raise SystemExit(f"проверка {c.get('id')} не выполнена, cwd недоступен: {e}") from e
         ok = rc == c.get("expect_exit", 0)
         if "expect_regex" in c:
             found = re.search(c["expect_regex"], out, re.M) is not None
@@ -699,13 +701,15 @@ def estimate_credits(cfg, calls):
 class Run:
     def __init__(self, spec, cfg, name, argv=None):
         self._fields(spec, cfg)
+        saved_argv = list(argv) if argv is not None else list(sys.argv[1:])
         self.id = f"{time.strftime('%Y%m%d-%H%M%S')}-{name}-{uuid.uuid4().hex[:4]}"
         self.dir = RUNS / self.id
         (self.dir / "prompts").mkdir(parents=True)
         (self.dir / "outputs").mkdir()
         (self.dir / "spec.json").write_text(dumps(spec), encoding="utf-8")
-        (self.dir / "state.json").write_text(dumps({"argv": argv if argv is not None else sys.argv[1:],
-                                                    "started": self.started}), encoding="utf-8")
+        # метка dry: такие каталоги можно чистить без потери оплаченных улик (D-006, F4-II)
+        (self.dir / "state.json").write_text(dumps({"argv": saved_argv, "started": self.started,
+                                                    "dry": "--dry-run" in saved_argv}), encoding="utf-8")
         self.ledger = self.dir / "ledger.jsonl"
 
     @classmethod
@@ -1097,7 +1101,42 @@ def render_report(run, title, result):
     return "\n".join(lines) + "\n"
 
 
+def dry_over_budget(run):
+    """План dry-run против лимитов spec.budget — включая окна 5ч/неделя, как их проверяет
+    budget_left: для M4 главным ограничением является недельное окно (D-006, F7-II)."""
+    b = run.spec.get("budget", {})
+    if not run.plan:
+        return {}
+    total_floor = sum(c["floor"] for c in run.plan)
+    over = []
+    if len(run.calls) > b.get("max_calls", 8):
+        over.append(f"вызовов {len(run.calls)} при max_calls={b.get('max_calls')}")
+    if run.spent() + run.replayed() + total_floor > b.get("max_tokens", 400000):
+        over.append(f"нижняя граница {run.spent() + run.replayed() + total_floor} токенов "
+                    f"при max_tokens={b.get('max_tokens')}")
+    for key, hours in (("5h", 5), ("7d", 168)):
+        limit = b.get(f"max_tokens_{key}")
+        if limit is None:
+            continue
+        if isinstance(limit, dict):  # окна по местам: у подписок разные квоты
+            for name, lim in limit.items():
+                skip = run.cfg["seats"].get(name, {}).get(f"window_{key}_excludes", ())
+                seat_floor = sum(c["floor"] for c in run.plan if c["seat"] == name)
+                used = run.window_spent(hours, name, skip) + run.spent(name, skip) + seat_floor
+                if used > lim:
+                    over.append(f"окно {key} места {name}: {used} > {lim} токенов")
+        else:
+            used = run.window_spent(hours) + run.spent() + total_floor
+            if used > limit:
+                over.append(f"окно {key}: {used} > {limit} токенов")
+    return {"over_budget": "; ".join(over)} if over else {}
+
+
 def finish(run, title, result):
+    if run.dry and result.get("status") != "conductor:error":
+        # статус dry-run присваивается до записи артефактов, иначе result.json и отчёт
+        # показывали «approve»/«done» у запуска, где никто не вызывался (D-006, F6-II)
+        result = dict(result, status="dry_run", turns=len(run.plan), **dry_over_budget(run))
     result["stop"] = run.stop_reason or "completed"
     (run.dir / "result.json").write_text(dumps(result), encoding="utf-8")
     (run.dir / "report.md").write_text(render_report(run, title, result), encoding="utf-8")
@@ -1150,8 +1189,9 @@ def exchange_review(run, author, critic, artifact, delta):
     files = spec.get("artifact_files") or []  # большой артефакт критик читает сам, целиком
     if not artifact and not files:
         raise SystemExit("нужен --artifact или список artifact_files в спецификации")
-    if own_tree and not given:
-        root = run.worktree(critic)  # без --root критик читает зафиксированный HEAD в своём дереве
+    if own_tree and not given and not run.dry:
+        root = run.worktree(critic)  # без --root критик читает зафиксированный HEAD в своём дереве;
+        # в dry-run дерево не создаётся: артефакт и дельта читаются из review_root или корня (D-006, F2-II)
     checks = recorded(run.dir / "checks.json") if run.resumed else None
     if checks is None:
         checks = [] if run.dry else run_checks(spec, root)  # в dry-run проверки не запускаются: это вызовы вовне
@@ -1382,6 +1422,10 @@ def exchange_brainstorm(run, topic, top):
                        "disagreement": spread >= 2,
                        "criteria": {c: round(sum(v) / len(v), 2) for c, v in per.items() if v}})
     ranked.sort(key=lambda r: r["score"], reverse=True)
+    if run.dry:  # план красной команды не зависит от содержимого заглушек: дополняем до top (D-006, F4/F1-II)
+        while len(ranked) < top and ranked:
+            src = ranked[len(ranked) % len(ranked)]
+            ranked.append(dict(src, id=f"D{len(ranked) + 1}", title=f"{src['title']} (копия для плана)"))
     # красная команда — место, которое не предлагало этот вариант
     for i, r in enumerate(ranked[:top]):
         only_a = all(s.startswith("A") for s in r["sources"])
@@ -1545,8 +1589,8 @@ def whatif_report(run_dir, policy=None, cfg=None):
             unk_fact += 1
         if cr1 is not None:
             alt += cr1
-        elif pol.get(seat):
-            unk_pol += 1
+        else:
+            unk_pol += 1  # любой ход без цены в политике делает итог несравнимым, не только места из политики (F3-II)
         rows.append({"n": c.get("n"), "seat": seat, "role": c.get("role"), "model": c.get("model"),
                      **({"policy_model": eff} if pol.get(seat) else {}),
                      "input": u.get("input"), "cache": u.get("cache"), "output": u.get("output"),
@@ -1696,23 +1740,11 @@ def main(argv=None):
     except Exception as e:  # дирижёр обязан оставить запуск в известном состоянии
         result = finish(run, TITLES.get(a.cmd, a.cmd),
                         {"status": "conductor:error", "error": f"{type(e).__name__}: {e}"[:600]})
-    if run.dry and result.get("status") != "conductor:error":
-        result = dict(result, status="dry_run", turns=len(run.plan))
-        b = run.spec.get("budget", {})
-        if run.plan:
-            floors = run.spent() + run.replayed() + sum(c["floor"] for c in run.plan)
-            over = []
-            if len(run.calls) > b.get("max_calls", 8):
-                over.append(f"вызовов {len(run.calls)} при max_calls={b.get('max_calls')}")
-            if floors > b.get("max_tokens", 400000):
-                over.append(f"нижняя граница {floors} токенов при max_tokens={b.get('max_tokens')}")
-            if over:
-                result["over_budget"] = "; ".join(over)
     cached = sum(1 for c in run.calls if c.get("replay"))
     used = "; ".join(f"{seat} → {', '.join(sorted(d['models']))}" for seat, d in run.summary()["per_seat"].items())
     print(f"Запуск: {run.dir}\nОстанов: {result['stop']}\nХодов: {len(run.calls)} (из кэша: {cached}) · "
           f"потрачено: {run.spent()} токенов" + (f"\nМодели: {used}" if used else "") + f"\nСтатус: {result['status']}")
-    if run.dry and result.get("status") == "dry_run":
+    if result.get("status") == "dry_run":
         for c in run.plan:
             cr = credits_for(run.cfg, c["model"], c["t"], c["usage"])
             print(f"  ход {c['n']}: {c['seat']} · {c['role']} · {c['model']} · вход ≈{c['usage']['input']}, "
