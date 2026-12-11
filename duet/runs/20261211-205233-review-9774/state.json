@@ -1,0 +1,15 @@
+{
+ "argv": [
+  "review",
+  "--spec",
+  "duet/specs/H6-calib.json",
+  "--author",
+  "mcode",
+  "--critic",
+  "zcode",
+  "--artifact",
+  "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh"
+ ],
+ "started": 1797011553.3910174,
+ "dry": false
+}
