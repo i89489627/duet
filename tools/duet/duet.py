@@ -1279,10 +1279,19 @@ def gc_runs(yes=False, purge=False):
         for p in r["worktrees"]:
             shutil.rmtree(p, ignore_errors=True)  # это checkout: метаданные чистит worktree prune ниже
             removed_dirs += 1
+    git_out("worktree", "prune", cwd=ROOT)  # prune ДО веток: занятая удалённым worktree ветка не удаляется
+    for r in rows:
         for b in r["branches"]:
             if subprocess.run(["git", "branch", "-D", b], cwd=str(ROOT), capture_output=True).returncode == 0:
                 removed_branches += 1
-    git_out("worktree", "prune", cwd=ROOT)
+    if wt_root.exists():  # пустые родительские каталоги мест
+        for child in wt_root.iterdir():
+            if child.is_dir() and not any(child.iterdir()):
+                child.rmdir()
+        try:
+            wt_root.rmdir()  # убирается, только если опустел целиком
+        except OSError:
+            pass
     if purge:
         for r in rows:
             shutil.rmtree(RUNS / r["id"], ignore_errors=True)
