@@ -43,6 +43,7 @@
 - Ответ ручного места: `python tools/duet/duet.py submit --run duet/runs/<id> --step N --file ответ.json`, затем `python tools/duet/duet.py resume --run duet/runs/<id>`
 - Отчёт о запуске: `python tools/duet/duet.py report --run duet/runs/<id>`
 - Коммит: автор — сам агент. ZCode: `git -c user.name="ZCode" -c user.email="zcode@localhost" commit -m "<id задачи>: …"`; MiniMax Code — `user.name="MiniMax Code"`, `user.email="minimax-code@localhost"`. Другой identity в git не настроено.
+- Ветки: рабочая ветка агентов — `duet`, начинать работу с `git switch duet`. Ветка `master` — интегрированное состояние, в неё коммитит только человек через мерж.
 
 ## Состояние на 2026-12-09
 
