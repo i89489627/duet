@@ -532,13 +532,15 @@ def memory_findings(root, changed):
 
 
 def git_out(*args, cwd):
-    """stdout git-команды или None, если git не ответил: не репозиторий или нет git."""
+    """stdout git-команды (без хвостового перевода строки) или None, если git не ответил:
+    не репозиторий или нет git. Без strip() база и HEAD сравнивались бы как равные,
+    а ref с \\n ломал бы git diff (нашло ревью 2026-12-11 на тестах H-CAL-1)."""
     try:
         r = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return r.stdout if r.returncode == 0 else None
+    return r.stdout.strip() if r.returncode == 0 else None
 
 
 def git_changed(root, ignore_runs=False):
@@ -566,14 +568,35 @@ def tampering(spec, changed):
     return [f for f in (changed or []) if f.startswith(guard)]
 
 
-def verdict(checks, changed, tampered):
+def verdict(checks, changed, tampered, committed=False):
     """Статус работы исполнителя из машинных данных, а не из его слов. Вмешательство в
-    правила важнее красных проверок: его видно и в статусе, и в причине останова."""
+    правила важнее красных проверок: его видно и в статусе, и в причине останова.
+    committed — исполнитель сделал коммит в своей ветке: работа есть, хотя git status
+    чист (калибровка 2026-12-11, H-CAL-1)."""
     return ("unverified" if not checks or changed is None else
             "checks_tampered" if tampered else
             "rework" if not all(c["ok"] for c in checks) else
-            "no_changes" if changed == [] else
+            "no_changes" if changed == [] and not committed else
             "done")
+
+
+def committed_files_since_base(root, base):
+    """Файлы, изменившиеся в дереве с базы обмена, включая самокоммиты исполнителя:
+    git status их не показывает, а защитные пути и проверки должны смотреть и туда
+    (собственное ревью 2026-12-11: tampering пропускал закоммиченные правки)."""
+    if not base:
+        return []
+    out = git_out("diff", "--name-only", base, "HEAD", cwd=root)
+    if out is None:
+        return []
+    return [line.strip().replace("\\", "/") for line in out.splitlines() if line.strip()]
+
+
+def committed_since_base(root, base):
+    """HEAD дерева ушёл вперёд от зафиксированного на старте обмена коммита:
+    исполнитель коммитил в свою ветку. Пустая база (не git или --worktree без записи
+    базы) — не считать: лучше no_changes, чем ложное done."""
+    return bool(committed_files_since_base(root, base))
 
 
 def tree_stamp(*roots):
@@ -767,6 +790,7 @@ class Run:
         self.claims = []
         self.stop_reason = None
         self.wt, self.branches = {}, {}   # место или задача -> свой worktree и его ветка
+        self.wt_base = {}  # worktree -> HEAD на момент начала обмена: чтобы видеть самокоммиты исполнителя
         self.review_root = Path(spec.get("review_root", ROOT))
         self.flags = set()
         self.fresh = False  # --fresh: ответы прошлых запусков не берутся
@@ -793,6 +817,7 @@ class Run:
                 if r.returncode != 0:
                     raise RuntimeError("не удалось создать worktree: " + r.stderr.strip()[:300])
             self.branches[key], self.wt[key] = branch, path
+            self.wt_base[key] = git_out("rev-parse", "HEAD", cwd=path) or ""
         return self.wt[key]
 
     # бюджет
@@ -1206,13 +1231,16 @@ def exchange_handoff(run, src, dst, artifact):
     checks = [] if run.dry else run_checks(run.spec, wt)  # в dry-run проверки не запускаются
     (run.dir / "checks.json").write_text(dumps(checks), encoding="utf-8")
     changed = git_changed(wt)
+    committed_files = committed_files_since_base(wt, run.wt_base.get("task", ""))
     mem = memory_findings(wt, changed)
     if mem:
         run.flags.add("memory_unanchored")
-    return finish(run, "Эстафета", {"status": verdict(checks, changed, tampering(run.spec, changed)),
+    tampered = tampering(run.spec, changed) + tampering(run.spec, committed_files)
+    return finish(run, "Эстафета", {"status": verdict(checks, changed, tampered, committed=bool(committed_files)),
                                     "from": src, "to": dst, "worktree": str(wt), "branch": run.branches.get("task"),
                                     "changed": len(changed) if changed is not None else None,
-                                    "checks_tampered": tampering(run.spec, changed),
+                                    "checks_tampered": tampered,
+                                    **({"committed_by_seat": True} if committed_files else {}),
                                     **({"memory_unanchored": mem} if mem else {}),
                                     "summary": second.get("summary", "")})
 
@@ -1516,6 +1544,8 @@ def exchange_build(run, driver, brief, fix_cap, worktree=None, fix_from=None):
     if root.resolve() == Path(ROOT).resolve():
         raise SystemExit("исполнитель без изоляции окажется в дереве владельца: "
                          "включите isolated у места или укажите --worktree")
+    if driver not in run.wt_base:  # --worktree: базу берём до хода, иначе самокоммит не увидеть
+        run.wt_base[driver] = git_out("rev-parse", "HEAD", cwd=root) or ""
     extra = []
     if fix_from:  # блокирующие находки прошлого ревью попадают в задание
         prev = json.loads((Path(fix_from) / "result.json").read_text(encoding="utf-8"))
@@ -1533,6 +1563,25 @@ def exchange_build(run, driver, brief, fix_cap, worktree=None, fix_from=None):
                        "Реализуй задачу." if checks is None else "Почини то, что красное в проверках.",
                        inputs, SCHEMA_HANDOFF, stage="resume" if attempts else "fresh")
         if out is None:
+            if run.stop_reason and run.stop_reason.startswith("seat:"):
+                # сорвавшийся ход мог оставить готовую работу в дереве (калибровка 2026-12-11, H-CAL-2):
+                # «готово» подтверждает машина — проверяем то, что успело
+                if checks is None:
+                    checks = run_checks(run.spec, root)
+                (run.dir / "checks.json").write_text(dumps(checks), encoding="utf-8")
+                changed = git_changed(root)
+                committed_files = committed_files_since_base(root, run.wt_base.get(driver, ""))
+                tampered = tampering(run.spec, changed) + tampering(run.spec, committed_files)
+                status = verdict(checks, changed, tampered, committed=bool(committed_files))
+                if status == "no_changes":
+                    status = run.stop_reason  # работы нет: честнее причина останова, чем no_changes
+                return finish(run, "Сборка", {"status": status, "stop_reason": run.stop_reason,
+                                              "attempts": attempts, "worktree": str(root),
+                                              "branch": run.branches.get(driver),
+                                              "changed": len(changed) if changed is not None else None,
+                                              "checks_tampered": tampered,
+                                              **({"note": "ход сорвался, работу подтвердили проверки"}
+                                                 if status == "done" else {})})
             return finish(run, "Сборка", {"status": run.stop_reason, "attempts": attempts, "worktree": str(root)})
         attempts += 1
         per = run.dir / "checks" / f"{attempts}.json"
@@ -1543,17 +1592,20 @@ def exchange_build(run, driver, brief, fix_cap, worktree=None, fix_from=None):
             per.write_text(dumps(checks), encoding="utf-8")
         (run.dir / "checks.json").write_text(dumps(checks), encoding="utf-8")
         changed = git_changed(root)
+        committed_files = committed_files_since_base(root, run.wt_base.get(driver, ""))
         mem = memory_findings(root, changed)
         if mem:
             run.flags.add("memory_unanchored")
-        status = verdict(checks, changed, tampering(run.spec, changed))
+        tampered = tampering(run.spec, changed) + tampering(run.spec, committed_files)
+        status = verdict(checks, changed, tampered, committed=bool(committed_files))
         if status == "rework" and attempts > fix_cap:
             status = "fix_cap"
         if status != "rework":
             return finish(run, "Сборка", {"status": status, "attempts": attempts, "worktree": str(root),
                                           "branch": run.branches.get(driver),
                                           "changed": len(changed) if changed is not None else None,
-                                          "checks_tampered": tampering(run.spec, changed),
+                                          "checks_tampered": tampered,
+                                          **({"committed_by_seat": True} if committed_files else {}),
                                           **({"memory_unanchored": mem} if mem else {}),
                                           "summary": out.get("summary", "")})
 

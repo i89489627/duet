@@ -1539,6 +1539,54 @@ class Memory(Base):
                           "duet/memory/proj.md:9"])  # проза без даты (строка 10) — не запись (F1-III)
         self.assertEqual(duet.memory_findings(root, ["duet/roles/rebuttal.md"]), [])  # не память — не смотрим
 
+    def test_verdict_and_commits(self):
+        """Самокоммит исполнителя — работа есть, даже если git status чист (H-CAL-1)."""
+        self.assertEqual(duet.verdict([{"ok": True}], [], [], committed=True), "done")
+        self.assertEqual(duet.verdict([{"ok": True}], [], []), "no_changes")
+        self.assertEqual(duet.verdict([{"ok": True}], [], ["duet/x"]), "checks_tampered")
+        repo = self.git_repo()
+        base = duet.git_out("rev-parse", "HEAD", cwd=repo)
+        self.assertFalse(duet.committed_since_base(repo, base))
+        (repo / "f.txt").write_text("x", encoding="utf-8")
+        self.git_commit(repo, "add", "f.txt")
+        self.git_commit(repo, "commit", "-m", "f")
+        self.assertTrue(duet.committed_since_base(repo, base))
+        self.assertFalse(duet.committed_since_base(repo, ""))  # нет базы — не выдумываем done
+
+    def test_tampering_covers_commits(self):
+        """Исполнитель закоммитил правку защищённого пути: tampering видит коммиты, не только git status."""
+        repo = self.git_repo()
+        base = duet.git_out("rev-parse", "HEAD", cwd=repo)
+        (repo / "tools" / "duet").mkdir(parents=True, exist_ok=True)
+        (repo / "tools" / "duet" / "evil.py").write_text("x", encoding="utf-8")
+        self.git_commit(repo, "add", "tools/duet/evil.py")
+        self.git_commit(repo, "commit", "-m", "evil")
+        files = duet.committed_files_since_base(repo, base)
+        self.assertIn("tools/duet/evil.py", files)
+        self.assertIn("tools/duet/evil.py", duet.tampering({}, files))
+        self.assertEqual(duet.committed_files_since_base(repo, ""), [])
+
+    def test_timeout_still_verifies_work(self):
+        """Сорвавшийся по таймауту ход, оставший работу в дереве: зелёные проверки дают done (H-CAL-2)."""
+        repo = self.git_repo()
+        self.spec["checks"] = [{"id": "c1", "cmd": [sys.executable, "-c", "print(1)"]}]
+        self.steps({"status": "timeout", "touch": "done.txt", "output": ""})
+        run = duet.Run(self.spec, self.cfg, "test")
+        res = duet.exchange_build(run, "A", "задание", fix_cap=1, worktree=repo)
+        self.assertEqual(res["status"], "done")
+        self.assertEqual(res["stop_reason"], "seat:timeout")
+        self.assertIn("note", res)
+
+    def test_timeout_without_work_stays_failed(self):
+        """Сорвавшийся ход без работы в дереве: статус места остаётся честным."""
+        repo = self.git_repo()
+        self.spec["checks"] = [{"id": "c1", "cmd": [sys.executable, "-c", "print(1)"]}]
+        self.steps({"status": "timeout", "output": ""})
+        run = duet.Run(self.spec, self.cfg, "test")
+        res = duet.exchange_build(run, "A", "задание", fix_cap=1, worktree=repo)
+        self.assertEqual(res["status"], "seat:timeout")
+        self.assertEqual(res.get("changed"), 0)
+
     def test_build_reports_unanchored(self):
         """Исполнитель оставил в duet/memory датированную запись без якоря: статус не меняется, находка видна."""
         repo = self.git_repo()
