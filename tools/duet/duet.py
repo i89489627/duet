@@ -947,6 +947,8 @@ class Run:
             "timeout": str(seat.get(f"timeout_{Path(role).stem}") or seat.get("timeout", "180s")),  # роли можно дать свой срок
             "model": ["--model", model] if model else [],
             "advisor": seat.get("advisor") or "off",  # exec не наследует advisor приложения: только флагом
+            # контекстный режим места: механическим ролям — lightweight (замер 2026-12-11: вход 975 против 17,9 тыс. токенов)
+            "ctxmode": "lightweight" if role in (seat.get("lightweight_roles") or ()) else "standard",
             "session": ["--session", self.sessions[seat_name]] if resume else [],
         })
         await_file = self.dir / "prompts" / f"{stem}.await.json"

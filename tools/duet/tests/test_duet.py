@@ -723,7 +723,7 @@ class Profile(Base):
         for name, seat in cfg["seats"].items():
             mapping = {"cwd": "C:/wt", "prompt_file": "C:/p.md", "schema": "C:/s.json", "max_steps": "4",
                        "timeout": "60s", "model": ["--model", "m"], "session": ["--session", "s"],
-                       "advisor": seat.get("advisor") or "off"}
+                       "advisor": seat.get("advisor") or "off", "ctxmode": "standard"}
             for key in ("cmd", "cmd_read", "cmd_write"):
                 for arg in seat.get(key) or []:
                     for ph in re.findall(r"\{(\w+)\}", arg):  # неизвестный плейсхолдер expand молча выбрасывает
@@ -1211,6 +1211,16 @@ class SeatArgv(Base):
     def test_plain_cmd_passthrough(self):
         seat = {"cmd": ["x", "{model}"]}
         self.assertEqual(duet.seat_argv(seat, "score-options.md", write=True), ["x", "{model}"])
+
+    def test_ctxmode_placeholder(self):
+        """--mode {ctxmode} подставляет lightweight ролям из lightweight_roles, остальным standard."""
+        seat = {"cmd": ["x", "--mode", "{ctxmode}", "{model}"], "lightweight_roles": ["score-options.md"]}
+        self.assertEqual(duet.expand(duet.seat_argv(seat, "score-options.md", write=False),
+                                     {"ctxmode": "lightweight", "model": "m"}),
+                         ["x", "--mode", "lightweight", "m"])
+        self.assertEqual(duet.expand(duet.seat_argv(seat, "redteam.md", write=False),
+                                     {"ctxmode": "standard", "model": "m"}),
+                         ["x", "--mode", "standard", "m"])
 
 
 class Stub(Base):
