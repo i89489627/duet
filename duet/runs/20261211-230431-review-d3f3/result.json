@@ -1,0 +1,74 @@
+{
+ "author": "mcode",
+ "critic": "zcode",
+ "artifact": "C:/Users/xxx/AppData/Local/Temp/h6/retry.py",
+ "status": "escalate_unverified",
+ "verdicts": [
+  "block"
+ ],
+ "passes": 1,
+ "findings": 5,
+ "blocking": [],
+ "unverified": [
+  "F1",
+  "F2",
+  "F3",
+  "F4",
+  "F5"
+ ],
+ "questions": [],
+ "findings_detail": [
+  {
+   "severity": "S1",
+   "anchor": "retry.py:17",
+   "claim": "with_retry после исчерпания попыток поднимает не последнее исключение, а TypeError: last инициализирован None и больше не присваивается, except Exception: pass отбрасывает пойманное исключение, raise last есть raise None. Исходная причина сбоя теряется, обработчики вызывающего не срабатывают; тот же TypeError при attempts=0 — op не вызывается ни разу.",
+   "fix": "Сохранять исключение: except Exception as e: last = e, после цикла raise last. До цикла проверять attempts < 1 и поднимать ValueError.",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F1",
+   "blocking": false
+  },
+  {
+   "severity": "S2",
+   "anchor": "retry.py:16",
+   "claim": "Задержка не удваивается: delay присваивается один раз и в цикле не меняется, каждая попытка ждёт base_delay, хотя докстринг обещает base_delay, 2*base_delay, 4*base_delay.",
+   "fix": "Удваивать после каждой задержки: time.sleep(delay); delay *= 2.",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F2",
+   "blocking": false
+  },
+  {
+   "severity": "S2",
+   "anchor": "retry.py:22",
+   "claim": "В retry_until задержка всегда ноль: delay = 0, а единственное изменение — delay = delay * 2, то есть 0*2 = 0. Параметр base_delay нигде не читается, повторы идут без пауз и без backoff.",
+   "fix": "Стартовать с delay = base_delay и удваивать после каждого сна.",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F3",
+   "blocking": false
+  },
+  {
+   "severity": "S2",
+   "anchor": "retry.py:31",
+   "claim": "retry_until после исчерпания попыток возвращает None, а последнее исключение теряется: вызывающий не отличит отказ от законного None-результата op(); противоречит докстрингу «Как with_retry».",
+   "fix": "Сохранять исключение и после цикла поднимать его; raise для stop_on оставить как есть.",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F4",
+   "blocking": false
+  },
+  {
+   "severity": "S3",
+   "anchor": "retry.py:30",
+   "claim": "Задержка выполняется и после последней попытки: time.sleep(delay) не проверяет, будет ли следующая итерация. Отказ или возврат откладывается на лишнюю паузу.",
+   "fix": "Спать только если i < attempts - 1 — в обеих функциях.",
+   "anchor_ok": false,
+   "pass": 1,
+   "id": "F5",
+   "blocking": false
+  }
+ ],
+ "critic_wrote": [],
+ "stop": "completed"
+}
