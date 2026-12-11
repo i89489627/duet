@@ -1,0 +1,15 @@
+{
+ "argv": [
+  "build",
+  "--spec",
+  "duet/specs/CAL-build2.json",
+  "--driver",
+  "mcode",
+  "--task",
+  "C:/Users/xxx/AppData/Local/Temp/h6/task-cleanup.md",
+  "--fix-cap",
+  "2"
+ ],
+ "started": 1797016476.723046,
+ "dry": false
+}

@@ -1,0 +1,15 @@
+{
+ "argv": [
+  "build",
+  "--spec",
+  "duet/specs/CAL-build1.json",
+  "--driver",
+  "mcode",
+  "--task",
+  "C:/Users/xxx/AppData/Local/Temp/h6/task-median.md",
+  "--fix-cap",
+  "2"
+ ],
+ "started": 1797016265.4322221,
+ "dry": false
+}

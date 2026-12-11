@@ -1,0 +1,23 @@
+[
+ {
+  "id": "cleanup_functional",
+  "ok": true,
+  "exit": 0,
+  "seconds": 1.1,
+  "tail": ""
+ },
+ {
+  "id": "cleanup_no_args",
+  "ok": true,
+  "exit": 1,
+  "seconds": 0.3,
+  "tail": ""
+ },
+ {
+  "id": "cleanup_missing_dir",
+  "ok": true,
+  "exit": 1,
+  "seconds": 0.2,
+  "tail": ""
+ }
+]

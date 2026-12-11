@@ -1,0 +1,1 @@
+{"n": 1, "seat": "mcode", "role": "second-review", "prompt": "001-mcode-second-review.md", "model": "MiniMax-M4", "t": 1797016213.2160401, "model_cfg": "minimax/MiniMax-M4", "status": "succeeded", "seconds": 264.9, "usage": {"input": 63100, "output": 15691, "cache": 181504, "advisor": {"model": "MiniMax-M4", "calls": 1}}, "session": "mvs_f028eceb8f81417b85bff52586867cf9"}

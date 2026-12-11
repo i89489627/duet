@@ -1,0 +1,2 @@
+{"n": 1, "seat": "zcode", "role": "driver-build", "model": "manual", "status": "manual", "t": 1797016306.0183854, "seconds": 0, "usage": {"input": 721, "output": 53, "cache": 0}, "usage_estimated": true}
+{"n": 1, "seat": "zcode", "role": "driver-build", "prompt": "001-zcode-driver-build.md", "model": "manual", "model_cfg": null, "status": "replay", "t": 1797016306.8101, "seconds": 0, "usage": {"input": 721, "output": 53, "cache": 0}, "replay": true, "from_run": "20261211-221113-build-cc47"}
