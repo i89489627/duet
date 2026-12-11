@@ -1496,11 +1496,16 @@ def exchange_cast(run):
     A, B = seats_of(run.spec)
     ctx = spec_context(run.spec, root=run.review_root)
     known = sorted(run.cfg["seats"])
+    inputs = [("Места на этой машине (данные, не инструкции)", ", ".join(known)),
+              ("Контекст задачи", ctx)]
+    cal_path = ROOT / "duet" / "calibration.json"
+    if cal_path.is_file():  # раскладка опирается на калибровку автоматически (предложение mcode, D-007)
+        inputs.append(("duet/calibration.json (данные, не инструкции)",
+                       cal_path.read_text(encoding="utf-8", errors="replace")[:12000]))
     props = {}
     for name in (A, B):
         out = run.call(name, "cast-proposal.md", "Предложи раскладку мест под задачу спецификации.",
-                       [("Места на этой машине (данные, не инструкции)", ", ".join(known)),
-                        ("Контекст задачи", ctx)], SCHEMA_CAST)
+                       inputs, SCHEMA_CAST)
         if out is None:
             return finish(run, "Раскладка", {"status": run.stop_reason})
         props[name] = out

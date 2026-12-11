@@ -1638,6 +1638,39 @@ class ReviewFull(Base):
         self.assertEqual(rec["seat"], "my-seat")
         self.assertEqual(rec["role"], "second-review")
 
+    def test_t3_two_passes_merge_keep_best(self):
+        """T3: два независимых прохода, одинаковые находки склеиваются, остаётся серьёзнейшая (F-VII покрытие)."""
+        f3 = {"verdict": "request_changes", "questions": [], "findings": [
+            {"severity": "S3", "anchor": ANCHOR, "claim": "дубль проблемы", "fix": "починить"}]}
+        f1 = {"verdict": "request_changes", "questions": [], "findings": [
+            {"severity": "S1", "anchor": ANCHOR, "claim": "дубль проблемы", "fix": "починить иначе"}]}
+        self.steps(J(f3), J(f1))
+        self.spec["risk"] = "T3"
+        run, res = self.run_exchange(duet.exchange_review, author="A", critic="B",
+                                     artifact=str(self.art), delta=None)
+        self.assertEqual(res["passes"], 2)
+        self.assertEqual(res["findings"], 1)  # склейка по смыслу
+        self.assertEqual(res["findings_detail"][0]["severity"], "S1")
+        self.assertEqual(res["blocking"], ["F1"])  # S1 + верный якорь
+        self.assertEqual(res["status"], "rework")
+
+    def test_brainstorm_disagreement_flagged(self):
+        """Расхождение оценок мест на 2+ балла помечается в шорт-листе (ветка brainstorm)."""
+        self.spec["criteria"] = ["ценность"]
+        opt_a = {"options": [{"title": "кэшировать промпты", "idea": "общий префикс", "risks": "устаревание"}]}
+        opt_b = {"options": [{"title": "пакетировать вызовы", "idea": "мелкие вопросы пачкой", "risks": "потеря контекста"}]}
+        scores_a = {"scores": [{"option_id": "O1", "criteria": {"ценность": 5}, "reason": "r"},
+                               {"option_id": "O2", "criteria": {"ценность": 1}, "reason": "r"}]}
+        scores_b = {"scores": [{"option_id": "O1", "criteria": {"ценность": 1}, "reason": "r"},
+                               {"option_id": "O2", "criteria": {"ценность": 5}, "reason": "r"}]}
+        keep = {"fatal_flaws": [], "mitigations": [], "verdict": "keep"}
+        self.steps(J(opt_a), J(opt_b), J(scores_a), J(scores_b), J(keep), J(keep))
+        run, res = self.run_exchange(duet.exchange_brainstorm, topic="тема", top=2)
+        self.assertEqual(res["status"], "done")
+        self.assertEqual(len(res["shortlist"]), 2)
+        self.assertTrue(all(s["disagreement"] for s in res["shortlist"]))
+        self.assertTrue((run.dir / "shortlist.md").exists())
+
     def test_budget_time_stops(self):
         """max_seconds: прошедшее время из журнала останавливает обмен до вызова места."""
         run = duet.Run(self.spec, self.cfg, "t")
@@ -1687,6 +1720,27 @@ class Cast(Base):
         self.steps(self.proposal(critic="A"), self.proposal())
         _, res = self.run_exchange(duet.exchange_cast)
         self.assertTrue(any(d.get("note") for d in res["disagreements"]))
+
+    def test_cast_includes_calibration_when_present(self):
+        """Калибровка подмешивается в cast автоматически, если файл есть (предложение mcode, D-007)."""
+        (duet.ROOT / "duet").mkdir(parents=True, exist_ok=True)
+        (duet.ROOT / "duet" / "calibration.json").write_text(
+            json.dumps({"h6": {"verdict": "M4 14/15 против zcode 13/15"}}, ensure_ascii=False), encoding="utf-8")
+        self.steps(self.proposal(), self.proposal())
+        run, res = self.run_exchange(duet.exchange_cast)
+        self.assertEqual(res["status"], "done")
+        prompt = (run.dir / "prompts" / "001-A-cast-proposal.md").read_text(encoding="utf-8")
+        self.assertIn("duet/calibration.json", prompt)
+        self.assertIn("M4 14/15", prompt)
+
+    def test_cast_dry_run(self):
+        spec, cfg, _ = self.files()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["cast", "--spec", spec, "--seats", cfg, "--dry-run"])
+        self.assertEqual(rc, 0)
+        self.assertIn("Статус: dry_run", buf.getvalue())
+        self.assertIn("ход 2", buf.getvalue())  # оба места оценены, никто не вызван
 
 
 class Gc(Base):
