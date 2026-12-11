@@ -92,7 +92,9 @@ SCHEMA_POSITION = {
     "required": ["position", "key_points", "confidence"],
     "properties": {
         "position": {"type": "string"},
-        "key_points": {"type": "array", "maxItems": 12, "items": {
+        # 20, а не 12: M4 дважды падала на CLI-проверке схемы с >12 пунктами
+        # (D-007, оба хода по 86–101 тыс. токенов впустую)
+        "key_points": {"type": "array", "maxItems": 20, "items": {
             "type": "object",
             "required": ["id", "text", "evidence"],
             "properties": {"id": {"type": "string"}, "text": {"type": "string"},
