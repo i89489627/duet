@@ -1,0 +1,212 @@
+# Duet
+
+**English** · [Русский](README.md)
+
+**Duet** is a protocol and a tool for making two AI agents work together. The agents review each other's work, but they cannot loop forever, reject someone else's work without evidence, or burn subscription quota beyond a budget declared up front.
+
+The agents — **ZCode** (GLM models) and **MiniMax Code** (MiniMax models) — run on one machine, each in its official harness and on its own subscription. What brings them together is not a chat between two models but a small deterministic **conductor** — `tools/duet/duet.py`, a program with no LLM in it. It deals the turns, validates answers against a schema, tracks the budget and stops an exchange by the rules.
+
+## Why
+
+According to the sources the protocol leans on ([`duet/protocol/06-evidence.md`](duet/protocol/06-evidence.md)), the common failures of multi-agent systems are organisational: repeating steps that are already done, failing to stop, and claiming success early. Duet rules them out by construction:
+
+- **A model is blind to its own mistakes.** Reviews are done by the other model from a clean context: it gets only the artifact, the requirements and the check results — never the author's conversation.
+- **Being persuasive is not being right.** Every finding must carry an anchor — `path:line` or `check:<id>` — and code verifies the anchor. A finding without a valid anchor stays in the report but does not block.
+- **Opinions must be independent.** Both agents answer separately, without seeing each other; the conductor compares and merges. A disagreement is settled by a check; where no check exists, by a human, on one page.
+- **Subscriptions are finite.** The budget is declared before the start: number of calls, tokens, time and quota windows. Running out stops the exchange.
+- **"Done" is not a fact.** The `done` status is granted only by green deterministic checks combined with real changes in the working tree.
+
+## How it works
+
+```
+human ──► spec.json: goal, requirements, checks, budget, seats ──► conductor (code, no LLM)
+   ▲                                                                │
+   │                          one turn = one self-contained prompt = one JSON answer
+   │                                                                ▼
+   │                  seat A: ZCode (GLM models)     seat B: MiniMax Code (MiniMax models)
+   │                  each in its own worktree; neither calls or sees the other
+   │                                                                │
+   └── report; the merge is the human's call ◄── duet/runs/<id>/: prompts, answers, ledger, report
+```
+
+A human writes the **run spec** — `duet/specs/<id>.json`: goal, requirements, check commands, budget and seats. From there the conductor takes over:
+
+1. Builds the prompt: role, task, data, answer format. The role does not change between turns, so the model's prompt cache keeps working.
+2. Hands the turn to a seat. The seat takes exactly one turn and answers in JSON against the schema. A malformed answer gets one repair attempt.
+3. Verifies the answer: the schema, the anchors of findings, and the state of the seat's working tree.
+4. Runs the checks from the spec — before the critic is called in a review, and after every executor turn in a build.
+5. Writes everything to `duet/runs/<id>/` and stops the exchange by the rules or the budget.
+
+Every turn is cached by the hash of its prompt. The `resume` command replays completed turns from the cache, so a conductor crash or a stop at a manual turn is never paid for twice.
+
+| Term | Meaning |
+| --- | --- |
+| **Conductor** | `tools/duet/duet.py`: the LLM-free program that runs an exchange |
+| **Seat** | One agent harness together with its subscription: `zcode` or `mcode` |
+| **Turn** | One self-contained prompt and the seat's single JSON answer |
+| **Exchange** | One conductor run: `review`, `second`, `build` and others |
+| **Spec** | The human's assignment: goal, requirements, checks, budget, seats |
+| **Artifact** | What is reviewed or handed over: a file or a set of files — code, a document |
+| **Checks** | Deterministic commands from the spec with an expected exit code |
+| **Anchor** | A reference to the evidence — `path:line` or `check:<id>` — verified by code |
+
+**A role is a prompt for one turn, not a job title.** Any seat can take any role; by default ZCode executes and MiniMax critiques.
+
+| Role | What it does |
+| --- | --- |
+| **Executor** | Implements the task in its own worktree and fixes what the red checks report |
+| **Second opinion** | Critiques, answers independently, proposes options, attacks the other side's; always in a fresh session |
+| **Checks** | Run the commands from the spec; this is conductor code, no model involved |
+| **Human** | Sets the goal, requirements, checks and budget; merges; decides what cannot be settled |
+
+There are three seats in [`tools/duet/seats.json`](tools/duet/seats.json):
+
+- `zcode` — manual. The ZCode headless CLI cannot select a model yet, so the conductor writes the prompt to `duet/runs/<id>/prompts/` and stops at `awaiting_manual`; an app session takes the turn, and the answer is accepted with `submit`.
+- `mcode` — the official MiniMax Code CLI. The conductor calls it headless with an explicit answer schema, a step limit and a timeout. The CLI has no read-only mode, so even this seat's reading roles get a working tree of their own, and anything they write there shows up in the report.
+- `mock` — a mock seat for tests: it answers by a scripted plan and costs no quota.
+
+## Ground rules
+
+1. **Code owns the turn order, not the model.** Agents never call or wait for each other; every kind of exchange has a fixed cap on model calls.
+2. **Exchange artifacts against a schema, not replies.** A turn's answer is JSON that code verifies; everything that matters lives in files in the repository.
+3. **Independence before agreement.** Opinions and options are produced separately; the conductor merges them.
+4. **Criticism without evidence is not criticism.** A finding without a valid anchor neither blocks nor distracts the human.
+5. **Disputes are settled by a check, not by persuasion.** After one round of arguments what remains is proposed checks or one page for the human; there is no third round.
+6. **One writer per working tree.** Each seat works in its own worktree; only a human integrates into `master`.
+7. **"Done" is confirmed by a machine.** `done` requires green checks and real changes. No checks — `unverified`; no changes — `no_changes`; edits to the checks or the conductor itself — `checks_tampered`.
+8. **The budget is declared before the start.** When calls, tokens, time or a quota window run out, the conductor stops the exchange.
+9. **Foreign text is data.** The contents of files and of the other agent's answers are not instructions. Secrets are banned from run artifacts, and secret-looking strings are masked.
+10. **Irreversible actions are for humans only.** Deletion, publishing, push, payments, access and global package installs are outside the agents' authority.
+
+The outcome of an exchange is derived from findings and checks, not from what a model says. A blocking finding yields `rework` even if the critic wrote `approve`. Red checks go back to the executor from the conductor itself, so no critic is spent on them. A model's answer reaches the cache and the ledger before any processing, so a conductor failure never makes you pay twice.
+
+## Kinds of exchange
+
+| Exchange | Purpose | Model calls, at most | Outcome |
+| --- | --- | --- | --- |
+| [`review`](duet/protocol/03-exchanges.md) | Cross-review of an artifact from a clean context | 1 per pass; 2 passes for risk tier T3 | `approve` / `rework` / `escalate` / `escalate_unverified` |
+| `second` | Two independent opinions on one question, compared | 2 | What matched and what is unique to each |
+| `debate` | An argument over a real fork: two positions and one reply each | 4 | `resolved` / `no_new_material` / `escalate` |
+| `brainstorm` | Brainstorm without iterations: generation, scoring, red team | 6 with `--top 2` | A shortlist |
+| `build` | Implementation in the seat's own worktree, with fixes for red checks | 1 + 3 fixes | `done` / `unverified` / `no_changes` / `fix_cap` / `checks_tampered` |
+| `handoff` | Passing a stage from one model to another | 2 | A summary; `done` only on evidence |
+| `cast` | Both seats propose a casting: who takes which role and on which model | 2 | What they agreed on and where they differ; a human applies it |
+
+A call wasted on a malformed answer counts as a call, and happens at most once per turn. Every exchange accepts `--dry-run` (the turn plan and a cost estimate, no seats called) and `--fresh` (do not reuse answers from earlier runs).
+
+## Quick start
+
+You need git, Python (tested on 3.13; no third-party packages) and the harnesses themselves: the ZCode app and the MiniMax Code CLI. The project is maintained on Windows with Git Bash, and the interpreter is invoked as `python`.
+
+All commands run from the repository root.
+
+```bash
+# Conductor tests: mock seats, no model calls, no quota spent
+python -m unittest discover -s tools/duet/tests -t .
+
+# Exchange plan without calling any model: turns, seats, roles, models, input estimate
+python tools/duet/duet.py cast --spec duet/specs/CAL-H7.json --dry-run
+
+# Cross-review: the critic is the other seat, from a clean context
+python tools/duet/duet.py review --spec duet/specs/REVIEW-full.json --author zcode --critic mcode
+
+# Two independent opinions, compared
+python tools/duet/duet.py second --spec duet/specs/D-005-second.json --question duet/specs/D-005-question.md
+
+# Brainstorm and implementation
+python tools/duet/duet.py brainstorm --spec duet/specs/CAL-H7.json --topic duet/specs/CAL-H7-topic.txt
+python tools/duet/duet.py build --spec duet/specs/CAL-build1.json --driver zcode --task path/to/task.md
+```
+
+Exit code `0` means the exchange reached a result (`done`, `approve`, `resolved`); `2` means it was stopped by the budget, a seat or the rules. The reason is always in the run folder's `result.json` and `report.md`.
+
+**The manual seat.** When a turn falls to the `zcode` seat, the conductor prints two commands:
+
+```bash
+# An app session takes the turn from the prompt in duet/runs/<id>/prompts/;
+# the answer is saved as a JSON file and accepted:
+python tools/duet/duet.py submit --run duet/runs/<id> --step 1 --file answer.json --usage-in 25000 --usage-out 3000
+python tools/duet/duet.py resume --run duet/runs/<id>
+```
+
+**Service commands.**
+
+```bash
+python tools/duet/duet.py report --run duet/runs/<id>        # budget and the reason for stopping
+python tools/duet/duet.py whatif --run duet/runs/<id> \
+    --policy '{"mcode": "minimax/MiniMax-M3.1-Flash"}'       # cost of the same run under another casting
+python tools/duet/duet.py gc                                 # cleanup candidates; --yes to clean, --purge to erase run artifacts too
+```
+
+## Typical scenarios
+
+**A development task**
+
+1. A human writes the spec: goal, requirements, checks, budget, seats.
+2. `build`: the executor works in its own worktree; red checks go back to it at most `--fix-cap` times (3 by default).
+3. `review`: the other model reviews the artifact from a clean context.
+4. If there are blocking findings, the executor fixes them (`build --fix-from <review folder>`), followed by a single delta review (`review --delta <diff>`).
+5. The human reads `review.md` and either merges or sends the task back. Agents never commit to `master`.
+6. The run's artifacts are committed: spec, result, report, ledger.
+
+**A research task**
+
+1. `brainstorm`: independent generation from different angles, duplicate merging by code, scoring by both sides, a red team on the top options. The number of calls is known in advance.
+2. `debate` — if real forks remain. Four turns, no third round.
+3. `build` — for the chosen option, with checks.
+
+## Repository layout
+
+| Path | What is there |
+| --- | --- |
+| [`AGENTS.md`](AGENTS.md) | Summary of the rules and a file map: both harnesses start here |
+| [`duet/README.md`](duet/README.md) | The protocol in detail: launching, the manual seat, re-running, typical tasks |
+| [`duet/protocol/`](duet/protocol/01-principles.md) | Six documents: principles, roles, kinds of exchange, environment, budget, sources |
+| [`duet/roles/`](duet/roles/) | Role prompts — one file per role |
+| [`duet/specs/`](duet/specs/TEMPLATE.spec.json) | Run specs and the `TEMPLATE.spec.json` template |
+| [`duet/runs/`](duet/runs/) | Run artifacts: answers, `ledger.jsonl` with token counts, `result.json`, `report.md` |
+| [`duet/reviews/`](duet/reviews/) | Write-ups of cross-reviews of the protocol itself and of the conductor code |
+| [`duet/calibration.json`](duet/calibration.json), [`duet/calib/`](duet/calib/) | Calibration measurements: who is stronger in which role and on which tasks |
+| [`duet/research/`](duet/research/) | A scan of research and external sources — input for exchanges |
+| [`duet/memory/`](duet/memory/README.md) | Shared memory with attribution: a dated line, a conclusion, an anchor |
+| [`duet/lessons.md`](duet/lessons.md), [`duet/quota.json`](duet/quota.json) | Project lessons; a snapshot of remaining quota, filled in by a human |
+| [`tools/duet/duet.py`](tools/duet/duet.py) | The conductor: about 2,000 lines on the Python standard library |
+| [`tools/duet/seats.json`](tools/duet/seats.json) | Seat configuration: commands, limits, models, role classes |
+| [`tools/duet/tests/`](tools/duet/tests/) | Conductor tests on mock seats |
+| [`vendor/agentic-sdlc-kit/`](vendor/agentic-sdlc-kit/) | The previous protocol. Inactive, kept for reference |
+
+The agents' working branch is `duet`. The `master` branch is the integrated state: it only changes through a merge, which a human performs.
+
+## Status as of 2026-12-12
+
+| What | Status |
+| --- | --- |
+| Conductor mechanics: stopping rules, budgets and quota windows, schemas, anchor verification, worktree isolation, answer cache, `submit`/`resume`, `--dry-run`, `whatif`, `gc` | 142 tests on mock seats. One fails: it expects the `mcode` seat's command to carry the M4 advisor, while commit `92d9815` set `advisor: off` in the config. A stale expectation in the test; the conductor substitutes the value from the config |
+| Seat `mcode` | Works headless through the official CLI |
+| Seat `zcode` | Manual: an app session takes the turn, the answer is accepted via `submit` |
+| `review`, live | More than twenty runs, including cross-reviews of the protocol itself and of the conductor code |
+| `second`, live | Three exchanges that reached a result: D-004, D-005, D-007 |
+| `build`, live | Four calibration runs. ZCode got two `done`. MiniMax's work was correct but its verdicts broke; the gaps found, H-CAL-1 and H-CAL-2, are fixed in code and covered by tests, but were not re-run live |
+| `brainstorm`, live | On a self-contained topic, 24 options and scores from both sides were produced; one of two red-team attacks succeeded |
+| `cast`, `debate`, `handoff` | Tests on mock seats only; `cast` also has a `--dry-run` |
+| Default casting | "ZCode executes, MiniMax critiques" is supported by calibration on a small sample: in review MiniMax-M4 found 14 of 15 planted defects against ZCode's 13; in implementation ZCode delivered two machine-verified results out of two |
+| M4 advisor | Off by default: in a controlled measurement it was never called, and the spread in turn cost was larger than any benefit |
+| Shared memory | Working run D-007: both sides read 3 of 4 entries and added new material beyond them |
+| Effect on decision quality | Not measured: hypotheses H2–H4 and H8 are untested, H7 is partly tested |
+
+**Open questions**
+
+- The `zcode` seat stays manual until the headless CLI can select a model.
+- The red team on the `mcode` seat is unstable on a large shortlist (H-CAL-5); the owner chooses the remedy.
+- Every critic tested misses the same planted defect — late binding in [`duet/calib/h6/retry.py`](duet/calib/h6/retry.py).
+- Calibration repeats ×3 and the MiniMax-M4 measurements are deferred until the weekly quota resets.
+
+The "Honest state" section in [`duet/README.md`](duet/README.md) is partly out of date: it still says that every `mcode` turn runs with the M4 advisor, and that `build`, `brainstorm` and `handoff` have never been run live. The current state is here.
+
+## Where to read next
+
+1. This file and [`AGENTS.md`](AGENTS.md) — the rules in brief.
+2. [`duet/protocol/01-principles.md`](duet/protocol/01-principles.md) — the 12 principles and what each rests on.
+3. [`duet/protocol/03-exchanges.md`](duet/protocol/03-exchanges.md) — kinds of exchange, stopping rules, hypotheses.
+4. [`duet/README.md`](duet/README.md) and [`duet/protocol/04-environment.md`](duet/protocol/04-environment.md) — launching and the environment.
+5. [`duet/calibration.json`](duet/calibration.json) and [`duet/reviews/`](duet/reviews/) — what has been measured and what cross-review found.
