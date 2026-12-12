@@ -236,5 +236,25 @@
   },
   "cost_note": "mcode M4 157 тыс. против 225 тыс. в D-005 на том же вопросе; атрибуция снижения спорна (память сокращает поиск, но различия конфигурации есть)",
   "harness_fix_bonus": "оба первых хода D-007 падали на CLI-проверке схемы (key_points >12): SCHEMA_POSITION maxItems поднят до 20, корень отказов seat:failed закрыт"
+ },
+ "advisor_utility": {
+  "date": "2026-12-12",
+  "method": "замер пользы advisor: одинаковый ревью-промпт на retry.py, MiniMax-M4, 2 вызова (с флагом --advisor M4 против без), прямой CLI",
+  "results": {
+   "advisor_available": {
+    "total": 95306,
+    "wall_seconds": 192,
+    "advisor_calls": 0,
+    "planted_found": "3/5 (R1,R3,R5)"
+   },
+   "advisor_off": {
+    "total": 67048,
+    "wall_seconds": 91,
+    "planted_found": "3/5 (R1,R3,R5)"
+   }
+  },
+  "verdict": "Advisor НЕ вызывался ни разу в обоих прогонах; found-set идентичен; разброс цены основного хода (95 против 67 тыс.) больше любой пользы. Вместе с наблюдением D-004 (1 вызов) и правилом про driver-роли: advisor отключён по умолчанию (seats.json advisor: off). Включать точечно, когда появится замеренная польза.",
+  "nondeterminism_note": "три прямых M4-прогона того же артефакта дали 4/5, 3/5, 3/5 — недетерминизм между прогонами реален, повторы в калибровке обязательны",
+  "runs": "Temp/lw-critic/crit-{adv,noadv}.json"
  }
 }
