@@ -130,6 +130,27 @@ class Second(Base):
         self.assertIn("Уверенность: 0.7", text)
         self.assertIn("сходство", text)
 
+    def test_contradiction_candidates_flagged(self):
+        """Непротиворечие: близкая тема с противоположной полярностью — кандидат человеку (01-principles, 4 закона)."""
+        pa = {"position": "p", "confidence": 0.6, "key_points": [
+            {"id": "1", "text": "включать advisor на каждом ходе исполнителя", "evidence": "e1"}]}
+        pb = {"position": "p", "confidence": 0.5, "key_points": [
+            {"id": "1", "text": "не включать advisor на ходе исполнителя без замера", "evidence": "e2"}]}
+        self.steps(J(pa), J(pb))
+        run, res = self.run_exchange(duet.exchange_second, question="вопрос")
+        self.assertGreaterEqual(len(res["contradictions"]), 1)
+        self.assertIn("Возможные противоречия", (run.dir / "compare.md").read_text(encoding="utf-8"))
+
+    def test_no_contradiction_without_polarity_flip(self):
+        """Одинаковая полярность: пара остаётся в согласии, противоречие не выдумывается."""
+        pa = {"position": "p", "confidence": 0.6, "key_points": [
+            {"id": "1", "text": "включать lightweight для механики", "evidence": "e1"}]}
+        pb = {"position": "p", "confidence": 0.5, "key_points": [
+            {"id": "1", "text": "включать lightweight для механических ролей после замера", "evidence": "e2"}]}
+        self.steps(J(pa), J(pb))
+        _, res = self.run_exchange(duet.exchange_second, question="вопрос")
+        self.assertEqual(res["contradictions"], [])
+
     def test_paraphrased_agreement_is_found_and_paired_many_to_many(self):
         """Первый настоящий обмен двух моделей (D-004): ответы совпали по смыслу, а Жаккар по полным
         текстам не нашёл ни одной пары. Сверка идёт по доле общих основ и не требует один-к-одному."""
