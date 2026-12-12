@@ -1,0 +1,9 @@
+{
+ "argv": [
+  "evolve",
+  "--spec",
+  "duet/specs/D-009-evolve.json"
+ ],
+ "started": 1797067206.5495703,
+ "dry": false
+}

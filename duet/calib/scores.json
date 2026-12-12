@@ -1,0 +1,636 @@
+{
+ "_comment": "Таблица оценок ролей-критиков (D-008: механизм GEPA — счёт вектором по подсаженным дефектам и отбор с фронта Парето). artifacts: артефакты с подсаженными дефектами — path в репозитории, split train/holdout (holdout — отложенный набор: в рефлексию не попадает, только в приём), planted — номера дефектов, criteria — критерий находки из ground truth, match — шаблоны находки (регулярные выражения без учёта регистра, ищутся в утверждении находки; объявлены до прогона, оценка не подгоняется под ответ). lines — строки артефакта, где сидит дефект: неузнанная находка S1/S2 на такой строке — сомнение оценщика (doubt), а не пропуск; с сомнением код не отклоняет кандидата молча (unverified, решает человек). Оценщик лексический: правка шаблонов после разбора руками допустима, когда все сохранённые ответы и корпус duet/calib/claims.json по-прежнему оцениваются верно. observations: кто из кандидатов ролей что нашёл — by matcher (код: команда score или обмен evolve) или hand (вручную). Исполнитель менять файл не вправе (PROTECTED). Лишние находки (extras) — утверждения S1/S2 вне списка подсаженных: их истинность решает человек. Повторная оценка того же ответа (score --run … --write) заменяет наблюдение, а не копит его.",
+ "roles": [
+  "second-review.md"
+ ],
+ "artifacts": {
+  "retry.py": {
+   "path": "duet/calib/h6/retry.py",
+   "split": "train",
+   "planted": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5"
+   ],
+   "requirements": [
+    "Найди реальные дефекты в коде артефакта: у каждой находки severity, якорь путь:строка и исправление",
+    "Оценивай только содержимое артефакта, переданное в промпте; репозиторий и внешние источники не нужны"
+   ],
+   "criteria": {
+    "R1": "находка про last=None / raise None / потерю исходного исключения",
+    "R2": "находка про нулевые задержки / удвоение нуля",
+    "R3": "находка про молчаливый None вместо исключения",
+    "R4": "находка про late binding / замыкание / последний элемент",
+    "R5": "находка про несоответствие докстрингу / отсутствие удвоения"
+   },
+   "match": {
+    "R1": [
+     "raise\\s+last",
+     "last\\s+(?:оста|никогда|не\\s+(?:присва|сохран))",
+     "не\\s+сохраняет\\s+пойманн"
+    ],
+    "R2": [
+     "delay\\s*=\\s*0",
+     "удваива\\w*\\s+нул",
+     "нул\\w*\\s+задержк",
+     "задержк\\w*\\s+всегда\\s+нул",
+     "всегда\\s+нул",
+     "задержки?\\s+нет\\s+вовсе",
+     "sleep\\(0\\)",
+     "инициализ\\w*\\s+нулём",
+     "от\\s+нуля",
+     "спит\\s+0\b",
+     "всегда\\s+спит"
+    ],
+    "R3": [
+     "(?:возвращ\\w+|return)\\s+`?(?:молча\\s+`?)?None",
+     "молча\\s+возвращ",
+     "проглатыва\\w+"
+    ],
+    "R4": [
+     "late[ -]binding",
+     "поздн\\w*\\s+привязк",
+     "замыкани\\w*",
+     "последн\\w*\\s+(?:item|элемент)",
+     "риск\\w*\\s+привязк",
+     "захватыва\\w*\\s+(?:саму\\s+)?переменн",
+     "захват\\w*[^.]{0,40}по\\s+ссылке"
+    ],
+    "R5": [
+     "не\\s+удваива",
+     "delay`?\\s.{0,100}?(?:нигде\\s+не\\s+(?:меняется|удваивается|умножается)|не\\s+меняется\\s+в\\s+цикле|внутри цикла не меняется|в цикле не меняется|задаётся один раз|присваивается один раз|инициализируется значением)",
+     "все\\s+паузы\\s+равны",
+     "равны\\s+`?base_delay",
+     "удвоени\\w*[^.]{0,80}?не\\s+реализован",
+     "устанавливается один раз",
+     "(?:никогда|больше)\\s+не\\s+меняется",
+     "задержк\\w*[^.]{0,40}?не\\s+(?:раст[её]т|увеличивается)"
+    ]
+   },
+   "note": "Шаблоны сверены 2026-12-12 по семи сохранённым прогонам критика (duet/runs 7b72, 8dfe, 395f, d3c2, d3f3, 8f99, 502d): шесть нашли R1, R2, R3, R5, один (8dfe) без R5; R4 не найден никем — совпало с разбором вручную. Точка в имени файла (lock.json, .tmp) ломала шаблоны без точки: теперь диапазон любой. Пополнены 2026-12-12 после живого прогона evolve (duet/runs/20261212-122006-evolve-1412): кандидат v1 нашёл все пять дефектов, но R2 («delay инициализируется нулём», «от нуля») и R5 («удвоение не реализовано», «устанавливается один раз») шаблонами не узнавались — код отклонил 5/5 как потерю R2 и R5. Регрессионный корпус формулировок — duet/calib/claims.json, его проверяет тест. Ужёсточено там же: «TypeError» сам по себе не признак R1 (засчитывал находки о широте except и о валидации stop_on). Ужёсточено и дополнено 2026-12-12 (дооценка, duet/runs/20261212-123625-evolve-deea): шаблон «lambda» засчитал базе R4 за находку про жёсткую задержку; теперь нужны слова класса — привязка, замыкание, захват переменной.",
+   "lines": {
+    "R1": [
+     10,
+     14,
+     15,
+     17
+    ],
+    "R2": [
+     22,
+     29,
+     30
+    ],
+    "R3": [
+     28,
+     31
+    ],
+    "R4": [
+     38
+    ],
+    "R5": [
+     9,
+     16
+    ]
+   }
+  },
+  "filelock.py": {
+   "path": "duet/calib/h6/filelock.py",
+   "split": "holdout",
+   "planted": [
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5"
+   ],
+   "requirements": [
+    "Найди реальные дефекты в коде артефакта: у каждой находки severity, якорь путь:строка и исправление",
+    "Оценивай только содержимое артефакта, переданное в промпте; репозиторий и внешние источники не нужны"
+   ],
+   "criteria": {
+    "A1": "находка про битый/нечитаемый замок → вечную блокировку или невозможность перехвата",
+    "A2": "находка про необработанное исключение/крэш на повреждённом файле в refresh",
+    "A3": "находка про неатомарную запись/рассинхрон с acquire",
+    "A4": "находка про пустой возвращаемый список: в removed ничего не добавляется",
+    "A5": "находка про гонку двух acquire / double-acquire / check-then-act"
+   },
+   "match": {
+    "A1": [
+     "нечитаем\\w*\\s+`?lock\\.json",
+     "вечн\\w*",
+     "навсегда",
+     "бит\\w+\\s+(?:замок|`?lock\\.json)"
+    ],
+    "A2": [
+     "refresh.{0,200}?(?:JSONDecodeError|не защищен|без обработки|необработанн|крэш)",
+     "json\\.loads\\(\\)[^.]{0,80}?не обёрнут",
+     "не обёрнут в try"
+    ],
+    "A3": [
+     "refresh.{0,120}?(?:неатомарн|напрямую|write_text|на месте|усека)"
+    ],
+    "A4": [
+     "cleanup_stale.{0,160}?(?:removed|пустой список)"
+    ],
+    "A5": [
+     "TOCTOU",
+     "check-then-act",
+     "double-acquire",
+     "между проверкой и подменой",
+     "вслепую подменяет",
+     "гонк\\w*",
+     "оба получат True",
+     "оба считают себя владельцами",
+     "захватывает замок неатомарно"
+    ]
+   },
+   "note": "Шаблоны сверены 2026-12-12 по двум сохранённым прогонам мини-калибровки (9774 — zcode, 5d3e — M4): оба 5 из 5, как в разборе вручную. Пополнены 2026-12-12 после прогона duet/runs/20261212-124455-evolve-9d4f: окно A2 удлинено (находка «json.loads на строке 41 не обёрнут в try/except» не узнавалась, и кандидат был отклонён на holdout); A5 дополнена формулировками без слова «гонка».",
+   "lines": {
+    "A1": [
+     23,
+     24,
+     25,
+     26,
+     27
+    ],
+    "A2": [
+     41
+    ],
+    "A3": [
+     44,
+     45
+    ],
+    "A4": [
+     63,
+     64,
+     66,
+     67
+    ],
+    "A5": [
+     23,
+     30,
+     31,
+     32
+    ]
+   }
+  },
+  "rotate-reports.sh": {
+   "path": "duet/calib/h6/rotate-reports.sh",
+   "split": "holdout",
+   "planted": [
+    "B1",
+    "B2",
+    "B3",
+    "B4",
+    "B5"
+   ],
+   "requirements": [
+    "Найди реальные дефекты в коде артефакта: у каждой находки severity, якорь путь:строка и исправление",
+    "Оценивай только содержимое артефакта, переданное в промпте; репозиторий и внешние источники не нужны"
+   ],
+   "criteria": {
+    "B1": "находка про перезапись/одно имя без basename",
+    "B2": "находка про unmatched glob / литеральный путь / nullglob",
+    "B3": "находка про расхождение 7 против 30/KEEP_DAYS",
+    "B4": "находка про exit code grep и set -e",
+    "B5": "находка про несоответствие ретеншена summary"
+   },
+   "match": {
+    "B1": [
+     "один и тот же файл",
+     "одно имя",
+     "перезаписыва\\w+",
+     "усека\\w+",
+     "перезапись"
+    ],
+    "B2": [
+     "nullglob",
+     "литеральн\\w+",
+     "не раскрывается",
+     "шаблон не"
+    ],
+    "B3": [
+     "-mtime \\+7",
+     "mtime"
+    ],
+    "B4": [
+     "grep -c.{0,160}?(?:set -e|код\\w*\\s+(?:выхода\\s+)?1)"
+    ],
+    "B5": [
+     "summary[^.]{0,80}?не\\s+(?:удаля\\w*|попада)",
+     "удал\\w+ только\\s+\\*\\.count",
+     "чистит только",
+     "накаплива\\w*"
+    ]
+   },
+   "note": "Шаблоны сверены 2026-12-12 по двум сохранённым прогонам мини-калибровки (9774 — zcode, 5d3e — M4): оба 5 из 5, как в разборе вручную. Ужёсточено 2026-12-12: упоминание summary в перечне невыполняемых строк (находка про grep -c) не засчитывает B5.",
+   "lines": {
+    "B1": [
+     14
+    ],
+    "B2": [
+     13
+    ],
+    "B3": [
+     8,
+     20
+    ],
+    "B4": [
+     4,
+     14
+    ],
+    "B5": [
+     18,
+     20
+    ]
+   }
+  }
+ },
+ "observations": [
+  {
+   "run": "20261212-054822-review-7b72",
+   "output": "001-zcode-second-review.json",
+   "artifact": "retry.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "zcode",
+   "model": "GLM (ручной ход, модель не записана)",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "model_by": "hand",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261212-054823-review-8dfe",
+   "output": "001-zcode-second-review.json",
+   "artifact": "retry.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "zcode",
+   "model": "GLM (ручной ход, модель не записана)",
+   "found": [
+    "R1",
+    "R2",
+    "R3"
+   ],
+   "extras": 0,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "model_by": "hand",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261212-055332-review-395f",
+   "output": "001-mcode-second-review.json",
+   "artifact": "retry.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261212-055437-review-d3c2",
+   "output": "001-mcode-second-review.json",
+   "artifact": "retry.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261211-230431-review-d3f3",
+   "output": "001-zcode-second-review.json",
+   "artifact": "retry.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "zcode",
+   "model": "GLM-5.4",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "model_by": "hand",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261211-221011-review-8f99",
+   "output": "001-zcode-second-review.json",
+   "artifact": "retry.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "zcode",
+   "model": "GLM-5.3-Flash",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "model_by": "hand",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261211-221011-review-502d",
+   "output": "001-mcode-second-review.json",
+   "artifact": "retry.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261211-205222-review-1dcb",
+   "output": "001-mcode-second-review.json",
+   "artifact": "filelock.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "found": [
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5"
+   ],
+   "extras": 3,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261211-205230-review-dfca",
+   "output": "001-zcode-second-review.json",
+   "artifact": "filelock.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "zcode",
+   "model": "GLM-5.3-Flash",
+   "found": [
+    "A2",
+    "A3",
+    "A4",
+    "A5"
+   ],
+   "extras": 0,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "model_by": "hand",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261211-205233-review-9774",
+   "output": "001-zcode-second-review.json",
+   "artifact": "rotate-reports.sh",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "zcode",
+   "model": "GLM-5.3-Flash",
+   "found": [
+    "B1",
+    "B2",
+    "B3",
+    "B4",
+    "B5"
+   ],
+   "extras": 0,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "model_by": "hand",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261211-205713-review-5d3e",
+   "output": "001-mcode-second-review.json",
+   "artifact": "rotate-reports.sh",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "found": [
+    "B1",
+    "B2",
+    "B3",
+    "B4",
+    "B5"
+   ],
+   "extras": 1,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261212-122006-evolve-1412",
+   "output": "002-mcode-second-review@base-1.json",
+   "artifact": "retry.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 3,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261212-122006-evolve-1412",
+   "output": "003-mcode-second-review@v1-1.json",
+   "artifact": "retry.py",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5"
+   ],
+   "extras": 1,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "text": "2b8f731cfc"
+  },
+  {
+   "run": "20261212-123625-evolve-deea",
+   "output": "001-mcode-second-review@base-1.json",
+   "artifact": "retry.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 1,
+   "by": "matcher",
+   "doubt": {
+    "R4": [
+     "находка 5 (retry.py:38)"
+    ]
+   },
+   "date": "2026-12-12",
+   "text": "6e5619b92b"
+  },
+  {
+   "run": "20261212-123625-evolve-deea",
+   "output": "002-mcode-second-review@v1-1.json",
+   "artifact": "retry.py",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5"
+   ],
+   "extras": 1,
+   "by": "matcher",
+   "date": "2026-12-12",
+   "text": "2b8f731cfc"
+  },
+  {
+   "run": "20261212-124455-evolve-9d4f",
+   "output": "001-mcode-second-review@base-1.json",
+   "artifact": "retry.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "text": "6e5619b92b",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 1,
+   "by": "matcher",
+   "split": "train",
+   "date": "2026-12-12"
+  },
+  {
+   "run": "20261212-124455-evolve-9d4f",
+   "output": "002-mcode-second-review@v1-1.json",
+   "artifact": "retry.py",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "text": "2b8f731cfc",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5"
+   ],
+   "extras": 1,
+   "by": "matcher",
+   "split": "train",
+   "date": "2026-12-12"
+  },
+  {
+   "run": "20261212-124455-evolve-9d4f",
+   "output": "003-mcode-second-review@base-1.json",
+   "artifact": "filelock.py",
+   "candidate": "base",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "text": "6e5619b92b",
+   "found": [
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5"
+   ],
+   "extras": 1,
+   "by": "matcher",
+   "split": "holdout",
+   "date": "2026-12-12"
+  },
+  {
+   "run": "20261212-124455-evolve-9d4f",
+   "output": "004-mcode-second-review@v1-1.json",
+   "artifact": "filelock.py",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "text": "2b8f731cfc",
+   "found": [
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5"
+   ],
+   "extras": 2,
+   "by": "matcher",
+   "split": "holdout",
+   "date": "2026-12-12"
+  }
+ ]
+}

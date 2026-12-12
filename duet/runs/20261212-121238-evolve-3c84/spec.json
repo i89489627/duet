@@ -1,0 +1,30 @@
+{
+ "id": "D-009",
+ "goal": "Живая проверка обмена evolve: одна итерация эволюции роли second-review.md по общему промаху всех критиков — R4 в retry.py (late binding в замыкании). Рефлексия над четырьмя свежими трассами, кандидат роли, парная оценка с родителем на train и на holdout, приём кодом.",
+ "requirements": [
+  "Механизмы GEPA и сократического опроса — в своём дирижёре на stdlib, без чужого кода (решение владельца, 2026-12-12)",
+  "Кандидата применяет владелец: обмен только предлагает текст роли и счёт",
+  "Роль в duet/roles/ не меняется: оценка идёт по тексту кандидата в песочнице, где нет ничего, кроме артефакта"
+ ],
+ "seats": {
+  "A": "mcode",
+  "B": "mcode"
+ },
+ "seat_models": {
+  "mcode": "minimax/MiniMax-M3.1-Flash"
+ },
+ "role": "second-review.md",
+ "scores": "duet/calib/scores.json",
+ "evaluate": true,
+ "repeats": 1,
+ "holdout": 1,
+ "feedback": "rubric",
+ "traces": 4,
+ "risk": "T1",
+ "budget": {
+  "max_calls": 6,
+  "max_tokens": 400000,
+  "max_seconds": 1800
+ },
+ "checks": []
+}
