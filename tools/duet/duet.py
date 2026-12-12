@@ -257,6 +257,9 @@ STOP = frozenset("""а без более бы в вам вами вдобаво�
 этот эту я есть был была были быть""".split())
 
 
+NEGATION = re.compile(r"\b(?:не|нет|нельзя|запрещ\w*|избегат\w*|отключ\w*|неверн\w*|без)\b", re.IGNORECASE)
+
+
 def stems(text):
     """Значимые слова в виде основ: без служебных слов, окончание срезано до пяти знаков
     («критик» и «критика» — одна основа)."""
@@ -1500,10 +1503,15 @@ def exchange_second(run, question):
                    key=lambda p: -p["similarity"])
     agreed = [p for p in pairs if p["similarity"] >= 0.4]
     related = [p for p in pairs if p["similarity"] < 0.4]
+    # непротиворечие (01-principles, «четыре закона»): близкая тема с противоположной
+    # полярностью отрицания — кандидат противоречия человеку; лексика грубая, решает глаза
+    contradictions = [p for p in pairs
+                      if bool(NEGATION.search(p["A"].get("text", ""))) != bool(NEGATION.search(p["B"].get("text", "")))]
     with_a, with_b = {id(p["A"]) for p in pairs}, {id(p["B"]) for p in pairs}
     only_a = [x for x in pa if id(x) not in with_a]
     only_b = [y for y in pb if id(y) not in with_b]
     result = {"status": "done", "agreed": agreed, "related": related, "only_A": only_a, "only_B": only_b,
+              "contradictions": contradictions,
               "confidence": {A: pos[A].get("confidence"), B: pos[B].get("confidence")}}
     lines = [f"# Независимые мнения: {run.spec.get('goal', '')}", ""]
     for name in (A, B):  # позиция целиком: с опорными пунктами, доказательствами и рисками
@@ -1522,6 +1530,9 @@ def exchange_second(run, question):
     lines += ["", "## Похоже, но сказано по-разному", "",
               "Сходство 0,2–0,4 — кандидат на совпадение, проверяется глазами.", ""]
     lines += [couple(p) for p in related] or ["_Похожих пунктов нет._"]
+    lines += ["", "## Возможные противоречия (кандидат, проверяет человек)", "",
+              "Близкая тема, противоположная полярность отрицания — лексический признак, решает глазами (закон непротиворечия, 01-principles.md).", ""]
+    lines += [couple(p) for p in contradictions] or ["_Кандидатов не найдено._"]
     lines += ["", f"## Только {A}: пары не найдена", ""] + [
         f"- {x.get('text', '')}  _({x.get('evidence', '')})_" for x in only_a]
     lines += ["", f"## Только {B}: пары не найдена", ""] + [

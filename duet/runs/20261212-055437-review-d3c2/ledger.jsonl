@@ -1,0 +1,1 @@
+{"n": 1, "seat": "mcode", "role": "second-review", "prompt": "001-mcode-second-review.md", "model": "MiniMax-M3.1-Flash", "t": 1797044078.504721, "model_cfg": "minimax/MiniMax-M3.1-Flash", "status": "succeeded", "seconds": 67.8, "usage": {"input": 32153, "output": 11600, "cache": 81210}, "session": "mvs_63dfa3d2232a4837b5ab7db425873854"}

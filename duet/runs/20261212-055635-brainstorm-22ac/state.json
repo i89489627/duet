@@ -1,0 +1,11 @@
+{
+ "argv": [
+  "brainstorm",
+  "--spec",
+  "duet/specs/CAL-H7.json",
+  "--topic",
+  "duet/specs/CAL-H7-topic.txt"
+ ],
+ "started": 1797044195.3435826,
+ "dry": false
+}

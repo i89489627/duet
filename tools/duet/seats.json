@@ -129,8 +129,10 @@
       "timeout_second-independent": "480s",
       "max_steps_brainstorm-feasible": 20,
       "timeout_brainstorm-feasible": "420s",
+      "max_steps_redteam": 24,
+      "timeout_redteam": "480s",
       "hard_timeout": 1500,
-      "advisor": "minimax/MiniMax-M4",
+      "advisor": "off",
       "models": {
         "reason": "minimax/MiniMax-M3.1-Flash",
         "mechanic": "minimax/MiniMax-M3.1-Flash",

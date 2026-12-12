@@ -1,0 +1,15 @@
+{
+ "argv": [
+  "review",
+  "--spec",
+  "duet/specs/H6-calib.json",
+  "--author",
+  "zcode",
+  "--critic",
+  "mcode",
+  "--artifact",
+  "C:/Users/xxx/AppData/Local/Temp/h6/retry.py"
+ ],
+ "started": 1797044012.7556086,
+ "dry": false
+}
