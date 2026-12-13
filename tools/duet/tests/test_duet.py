@@ -67,10 +67,13 @@ class Base(unittest.TestCase):
                 func(path)
             except OSError:
                 pass
-        try:
-            shutil.rmtree(self.tmp, **{"onexc" if sys.version_info >= (3, 12) else "onerror": writable})
-        except OSError:
-            pass
+        def rm(path):
+            try:
+                shutil.rmtree(path, **{"onexc" if sys.version_info >= (3, 12) else "onerror": writable})
+            except OSError:
+                pass
+        rm(self.tmp)
+        rm(self.tmp.parent / f"{self.tmp.name}-wt")  # деревья мест лежат рядом с корнем: <корень>-wt
 
     def steps(self, *xs):
         Path(str(self.plan) + ".idx").unlink(missing_ok=True)
