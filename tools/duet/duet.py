@@ -13,7 +13,7 @@
   debate      --spec S --topic FILE
   brainstorm  --spec S --topic FILE [--top N]
   build       --spec S --driver A --task FILE [--worktree PATH] [--fix-cap N] [--fix-from RUN]
-  cast        --spec S                  оба места предлагают раскладку; применяет владелец
+  cast        --spec S                  оба места предлагают раскладку; согласованное вносит агент
   evolve      --spec S [--scores TABLE] одна итерация эволюции роли: трассы промахов →
                                         рефлексия места → кандидат → парная оценка → приём кодом
 У каждого обмена есть --fresh: не брать ответы прошлых запусков. Есть и --dry-run:
@@ -1835,8 +1835,10 @@ def exchange_second(run, question):
 def exchange_cast(run):
     """Шаг 2 из D-005: оба места независимо предлагают раскладку (кто исполнитель,
     кто критик, механика, strong/lightweight роли) под задачу спецификации. Сводит кодом:
-    совпавшие ключи — «согласовано», разошедшиеся — человеку. Ничего не применяет:
-    раскладку в spec.json вносит владелец (принцип: необратимое и конфигурация — человек)."""
+    совпавшие ключи — «согласовано», разошедшиеся — человеку. Сам ничего не применяет:
+    согласованные ключи вносит в spec.json агент, ведущий запуск, и запускает задачу —
+    роли агенты распределяют сами (полномочие владельца, 2026-12-13); шаг владельца
+    отменён, необратимое и остальная конфигурация — по-прежнему человек."""
     A, B = seats_of(run.spec)
     ctx = spec_context(run.spec, root=run.review_root)
     known = sorted(run.cfg["seats"])
@@ -1884,7 +1886,7 @@ def exchange_cast(run):
     status = "done" if agreed and not invalid else "escalate"
     result = {"status": status, "agreed": agreed, "disagreements": disagreements,
               "invalid": invalid, "confidence": {n: p.get("confidence") for n, p in props.items()},
-              "next": "владелец переносит согласованные ключи в spec.json и запускает задачу"}
+              "next": "агент вносит согласованные ключи в spec.json и запускает задачу; разногласия — человеку"}
     lines = [f"# Раскладка: {run.spec.get('goal', '')}", "",
              f"Статус: **{status}** · согласовано ключей: {len(agreed)} · разногласий: {len(disagreements)}", ""]
     for k in keys:
@@ -2851,7 +2853,8 @@ def recheck_run(run_dir, table):
 def exchange_evolve(run):
     """Одна итерация эволюции роли: отбор родителя → ход рефлексии над трассами промахов
     → кандидат с уроками предков → парная оценка со старым текстом → приём кодом.
-    Кандидат ничего не применяет: принятый текст переносит в duet/roles/ владелец.
+    Кандидат ничего не применяет: принятый текст переносит в duet/roles/ команда apply —
+    её запускает владелец или его уполномоченный.
     spec.candidate — дооценка кандидата из пула без новой рефлексии: так перепроверяют
     решение оценщика после правки его шаблонов."""
     spec = run.spec
@@ -3023,8 +3026,9 @@ def evolve_note(run, result):
                       "`duet/calib/claims.json`, его проверяет тест) и дооцени кандидата: ключ `candidate` "
                       "в спецификации, без новой рефлексии."]
     if result["status"] == "accepted":
-        lines += ["", f"Применяет владелец: перенеси `{result['candidate_text']}` в `duet/roles/{role}` "
-                      "(каталог защищён; в master — через мерж человека)."]
+        lines += ["", "Переносит владелец или его уполномоченный — командой "
+                      f"`apply --candidate {result['candidate']}` (без --yes — только план): текст "
+                      f"`{result['candidate_text']}` в `duet/roles/{role}` (каталог защищён; в master — через мерж человека)."]
     if not run.dry:
         (run.dir / "evolve.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return result
@@ -3499,7 +3503,7 @@ def main(argv=None):
         elif a.cmd == "build":
             kw = {"driver": a.driver, "brief": read_input(a.task), "fix_cap": a.fix_cap,
                   "worktree": a.worktree, "fix_from": a.fix_from}
-        elif a.cmd == "cast":  # раскладку предлагает каждое место; сводит код, применяет владелец
+        elif a.cmd == "cast":  # раскладку предлагает каждое место; сводит код, согласованное вносит агент
             kw = {}
         elif a.cmd == "evolve":  # одна итерация эволюции роли: параметры — в спецификации
             kw = {}

@@ -1923,7 +1923,8 @@ class ReviewFull(Base):
 
 
 class Cast(Base):
-    """Обмен cast: раскладку предлагают оба места, сводит код, применяет владелец (шаг 2 из D-005)."""
+    """Обмен cast: раскладку предлагают оба места, сводит код; согласованное вносит агент,
+    разногласия — человеку (шаг 2 из D-005; полномочие владельца от 2026-12-13)."""
 
     def proposal(self, **kw):
         p = {"executor": "A", "critic": "B", "mechanic": "B",
@@ -1937,8 +1938,12 @@ class Cast(Base):
         run, res = self.run_exchange(duet.exchange_cast)
         self.assertEqual(res["status"], "done")
         self.assertEqual(res["agreed"]["executor"], "A")
-        self.assertEqual(len(res["disagreements"]), 0)
+        self.assertEqual(res["disagreements"], [])
         self.assertTrue((run.dir / "cast.md").exists())
+        # роли распределяют сами агенты: шаг владельца отменён, человек — только для разногласий
+        self.assertIn(res["next"], ("агент вносит согласованные ключи в spec.json и запускает задачу; "
+                                    "разногласия — человеку"))
+        self.assertNotIn("владелец", res["next"])
 
     def test_disagreement_goes_to_human(self):
         self.steps(self.proposal(), self.proposal(critic="A", executor="B", mechanic="A"))
@@ -2663,7 +2668,7 @@ class Evolve(Base):
         self.assertEqual(len(json.loads(self.table_path.read_text(encoding="utf-8"))["observations"]), 5)  # 4 оценочных хода
         self.assertEqual([(r["artifact"], r["split"]) for r in res["evaluation"]], [("a.py", "train"), ("h.py", "holdout")])
         note_text = (run.dir / "evolve.md").read_text(encoding="utf-8")
-        self.assertIn("Применяет владелец", note_text)
+        self.assertIn(f"`apply --candidate {res['candidate']}` (без --yes — только план)", note_text)  # перенос — командой apply
         self.assertIn(f"Длина роли: {len(self.old)} → {len(self.new)} знаков", note_text)  # цена текста видна рядом
         # каждое наблюдение помнит, каким текстом роли оно сделано
         obs = json.loads(self.table_path.read_text(encoding="utf-8"))["observations"][1:]
@@ -2881,7 +2886,7 @@ class Evolve(Base):
                    self.review("гамма", artifact="h.py"), self.review("гамма", artifact="h.py"))
         run, res = self.run_exchange(duet.exchange_evolve)
         note_text = (run.dir / "evolve.md").read_text(encoding="utf-8")
-        self.assertNotIn("Применяет владелец", note_text)
+        self.assertNotIn("apply --candidate", note_text)  # не принятый кодом кандидат не переносят
         self.assertIn("## Оценщик не надёжен — приём за человеком", note_text)  # что делать — в отчёте
         self.assertIn(f"score --run duet/runs/{run.id} --recheck --write", note_text)
         self.assertEqual(self.pool()[res["candidate"]]["status"], "unverified")

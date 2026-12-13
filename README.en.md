@@ -90,8 +90,8 @@ The outcome of an exchange is derived from findings and checks, not from what a 
 | `brainstorm` | Brainstorm without iterations: generation, scoring, red team | 6 with `--top 2` | A shortlist |
 | `build` | Implementation in the seat's own worktree, with fixes for red checks | 1 + 3 fixes | `done` / `unverified` / `no_changes` / `fix_cap` / `checks_tampered` |
 | `handoff` | Passing a stage from one model to another | 2 | A summary; `done` only on evidence |
-| `cast` | Both seats propose a casting: who takes which role and on which model | 2 | What they agreed on and where they differ; a human applies it |
-| `evolve` | One iteration of critic-role evolution: reflection over traces of real misses, a candidate, paired evaluation against the current text | 1; with `evaluate: true` — 2 × (train + holdout) more | `accepted` / `rejected` / `unverified` / `proposed` / `invalid` / `no_traces` / `saturated`; a human carries it into the role with `apply` |
+| `cast` | Both seats propose a casting: who takes which role and on which model | 2 | What they agreed on and where they differ; the agreed part is carried into the spec by an agent |
+| `evolve` | One iteration of critic-role evolution: reflection over traces of real misses, a candidate, paired evaluation against the current text | 1; with `evaluate: true` — 2 × (train + holdout) more | `accepted` / `rejected` / `unverified` / `proposed` / `invalid` / `no_traces` / `saturated`; the owner or a delegated agent carries it into the role with `apply` |
 
 A call wasted on a malformed answer counts as a call, and happens at most once per turn. Every exchange accepts `--dry-run` (the turn plan and a cost estimate, no seats called) and `--fresh` (do not reuse answers from earlier runs).
 
@@ -171,7 +171,7 @@ python tools/duet/duet.py score --run duet/runs/<id> --recheck                  
 | [`duet/runs/`](duet/runs/) | Run artifacts: answers, `ledger.jsonl` with token counts, `result.json`, `report.md` |
 | [`duet/reviews/`](duet/reviews/) | Write-ups of cross-reviews of the protocol itself and of the conductor code; the D-012 decisions review |
 | [`duet/calibration.json`](duet/calibration.json), [`duet/calib/`](duet/calib/) | Calibration measurements: who is stronger in which role and on which tasks; artifacts with planted defects, the score table `scores.json` with declared unplanted defects, the labelled claims corpus `claims.json`, the corpus of real answer points `positions.json` |
-| [`duet/evolve/`](duet/evolve/) | Pool of role candidates and accepted texts: a human carries them into `duet/roles/` with the `apply` command |
+| [`duet/evolve/`](duet/evolve/) | Pool of role candidates and accepted texts: the owner or a delegated agent carries them into `duet/roles/` with the `apply` command |
 | [`duet/research/`](duet/research/) | Scans of research and external sources — input for exchanges — and the findings written after each one |
 | [`duet/memory/`](duet/memory/README.md) | Shared memory with attribution: a dated line, a conclusion, an anchor |
 | [`duet/lessons.md`](duet/lessons.md), [`duet/quota.json`](duet/quota.json) | Project lessons; a snapshot of remaining quota, filled in by a human |
