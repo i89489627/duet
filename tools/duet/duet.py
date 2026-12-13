@@ -2224,6 +2224,31 @@ def load_table(path=None):
                     re.compile(p, re.I)
         except re.error as e:
             raise SystemExit(f"таблица оценок: шаблон находки артефакта {name} не компилируется: {e}") from e
+        declared = rule.get("unplanted") or {}
+        if not isinstance(declared, dict):
+            raise SystemExit(f"таблица оценок: unplanted артефакта {name} — объект «идентификатор: строки и описание»")
+        declared = rule.get("unplanted") or {}
+        if not isinstance(declared, dict):
+            raise SystemExit(f"таблица оценок: unplanted артефакта {name} — объект «идентификатор: строки и описание»")
+        for x, u in declared.items():
+            # известный неподсаженный дефект — строки в самом артефакте и описание; имя не спорит с подсаженным
+            art = ROOT / rule["path"]
+            size = len(art.read_text(encoding="utf-8", errors="replace").splitlines()) if art.is_file() else 0
+            nums = u.get("lines") if isinstance(u, dict) else None
+            if not isinstance(u, dict):
+                why = "— не объект со строками и описанием"
+            elif not (isinstance(nums, list) and nums and all(type(n) is int for n in nums)):
+                why = "без строк"
+            elif not u.get("what"):
+                why = "без описания"
+            elif x in rule["planted"]:
+                why = "с именем подсаженного"
+            elif size and not 1 <= min(nums) <= max(nums) <= size:
+                why = "со строкой вне файла"
+            else:
+                why = ""
+            if why:
+                raise SystemExit(f"таблица оценок: неподсаженный дефект {name}/{x} {why}")
     return table
 
 
@@ -2235,13 +2260,17 @@ def on_defect_lines(anchor, lines):
 
 def grade(findings, rule):
     """Оценка ответа критика кодом. Дефект найден, если утверждение находки подходит под
-    объявленный шаблон; лишние — находки S1/S2 вне списка подсаженных (истинность их
-    решает человек: в артефакте бывают и настоящие дефекты). Оценщик лексический и трижды
-    за день ошибался на живых прогонах (D-009): не узнавал формулировку, засчитывал чужое
-    слово, относил находку к соседнему дефекту. Поэтому находка S1/S2 на строке
-    пропущенного дефекта (`lines`) — сомнение (doubt), если она не узнана как дефект,
-    сидящий на этой же строке. Сомнение не засчитывает дефект — оно не даёт коду
-    отклонить кандидата молча: решает человек."""
+    объявленный шаблон; лишние — находки S1/S2 вне подсаженных и вне известных неподсаженных
+    дефектов (`unplanted`: строки и что там). В артефакте бывают настоящие дефекты вне
+    списка подсаженных: критик, который их нашёл, не штрафуется — находка вне шаблонов на
+    объявленной строке идёт в бонус (её якоря), сигнал тщательности, не условие приёма.
+    Список объявлен после ответов (D-012), поэтому каждый объявленный дефект показан
+    исполнением кода артефакта — tools/duet/tests/test_unplanted.py.
+    Оценщик лексический и трижды за день ошибался на живых прогонах (D-009): не узнавал
+    формулировку, засчитывал чужое слово, относил находку к соседнему дефекту. Поэтому
+    находка S1/S2 на строке пропущенного дефекта (`lines`) — сомнение (doubt), если она
+    не узнана как дефект, сидящий на этой же строке. Сомнение не засчитывает дефект — оно
+    не даёт коду отклонить кандидата молча: решает человек."""
     match, claims = rule.get("match") or {}, [str(f.get("claim", "")) for f in findings or []]
     found, proof = [], {}
     for d in rule.get("planted", []):
@@ -2254,7 +2283,12 @@ def grade(findings, rule):
     # узнанная находка: утверждение подходит хотя бы под один шаблон (и не считается лишней,
     # даже если её дефект уже засчитан другой находкой)
     known = {i for i, c in enumerate(claims) if any(re.search(p, c, re.I) for pats in match.values() for p in pats)}
-    extras = sum(1 for i, f in enumerate(findings or []) if f.get("severity") in ("S1", "S2") and i not in known)
+    stray = [i for i, f in enumerate(findings or []) if f.get("severity") in ("S1", "S2") and i not in known]
+    declared = sorted({n for u in (rule.get("unplanted") or {}).values() for n in u.get("lines") or []})
+    # якорь в бонусе — короткий (имя файла: строка): путь песочницы места в таблицу не попадает
+    bonus = [re.sub(r"^.*[\\/]", "", str(findings[i].get("anchor", ""))) for i in stray
+             if on_defect_lines(findings[i].get("anchor", ""), declared)]
+    extras = len(stray) - len(bonus)  # вне подсаженных и вне известных неподсаженных
     lines = rule.get("lines") or {}
     doubt = {}
     for d in missed:
@@ -2269,7 +2303,7 @@ def grade(findings, rule):
                         + (f" — узнана как {', '.join(owners)}, а стоит на строке {d}" if owners else ""))
         if near:
             doubt[d] = near
-    return {"found": found, "missed": missed, "extras": extras, "proof": proof, "doubt": doubt}
+    return {"found": found, "missed": missed, "extras": extras, "bonus": bonus, "proof": proof, "doubt": doubt}
 
 
 def vectors(table, role):
@@ -2302,17 +2336,32 @@ def pareto_front(vec):
 
 
 def table_report(table, role):
-    """Счёт кандидатов роли по подсаженным дефектам и фронт Парето — таблицей."""
+    """Счёт кандидатов роли по подсаженным дефектам и фронт Парето — таблицей; перенесённый в
+    роль и снятый текст помечены по пулу."""
     vec, lines = vectors(table, role), []
     coords = sorted({c for v in vec.values() for c in v})
     front = pareto_front(vec)
     if not vec:
         return f"наблюдений по роли {role} нет"
+    try:
+        marks = {c: " — в роли" if x.get("status") == "applied" else " — снят" for c, x in load_pool(Path(role).name)[2].items()
+                 if x.get("status") in ("applied", "retired")}
+    except SystemExit:  # пул не читается: счёт показывают без пометок
+        marks = {}
     lines += [f"| Место | Модель | Кандидат | " + " | ".join(coords) + " | Статус |",
               "| --- | --- | --- | " + " | ".join("---:" for _ in coords) + " | --- |"]
     for key, v in sorted(vec.items()):
-        lines.append(f"| {key[1]} | {key[2]} | {key[0]} | " + " | ".join(f"{v[c]:g}" if c in v else "—" for c in coords)
+        lines.append(f"| {key[1]} | {key[2]} | {key[0]}{marks.get(key[0], '')} | "
+                     + " | ".join(f"{v[c]:g}" if c in v else "—" for c in coords)
                      + (" | фронт |" if key in front else " | доминируем |"))
+    found = {}
+    for o in table.get("observations", []):  # найденные неподсаженные — в среднем на ответ, где они считались
+        if (o.get("role") or "second-review.md") == role and o.get("bonus") is not None:
+            found.setdefault((o.get("candidate", "base"), o.get("seat", ""), o.get("model") or ""), []).append(
+                float(len(o["bonus"])))
+    if found:
+            lines += ["", "Находки на строках известных неподсаженных дефектов — в среднем на ответ: " + ", ".join(
+            f"«{c}» ({s}, {m or 'модель не записана'}) {round(sum(v) / len(v), 2):g}" for (c, s, m), v in sorted(found.items()))]
     return "\n".join(lines + ["", "«—» — артефакт этой конфигурацией не прогонялся; сравнимы только "
                               "конфигурации с одним набором координат."])
 
@@ -2561,7 +2610,9 @@ def trace_pack(table, role, candidate, limit=0):
 def pick_parent(run, table, cands, role):
     """Отбор родителя (Select): с фронта Парето кандидат с наибольшим числом промахов на
     train-артефактах — учить надо того, кому есть чему учиться. Доминируемый кандидат
-    родителем не бывает. spec.parent сильнее правила. Возвращает (id, объяснение)."""
+    родителем не бывает; снятый текст (status: retired) и имя, которого нет в пуле, — тоже:
+    после переноса кандидата в роль прежний текст хранит промахи, которые уже закрыты.
+    spec.parent сильнее правила. Возвращает (id, объяснение)."""
     if run.spec.get("parent"):
         pid = str(run.spec["parent"])
         if pid not in cands:
@@ -2573,7 +2624,8 @@ def pick_parent(run, table, cands, role):
     best, missed = "base", None
     for key, v in vec.items():
         m = sum(1 - x for c, x in v.items() if c.split("/")[0] in train)
-        if key in front and (missed is None or m > missed):
+        live = key[0] in cands and cands[key[0]].get("status") != "retired"
+        if key in front and live and (missed is None or m > missed):
             best, missed = key[0], m
     return best, ("наблюдений нет: взят текущий текст роли" if missed is None
                   else f"на фронте, промахов на train: {missed:g}")
@@ -2633,7 +2685,7 @@ def evaluate_pair(run, table, role, seat, parent, cid, old, new, artifact, split
                     "run": run.id, "output": Path(rec["prompt"]).stem + ".json", "artifact": artifact,
                     "candidate": name, "role": role, "seat": seat, "model": rec.get("model"),
                     "text": text_id(text),  # каким текстом роли сделан ход: имя — не тождество
-                    "found": got["found"], "extras": got["extras"], "by": "matcher", "split": split,
+                    "found": got["found"], "extras": got["extras"], "bonus": got["bonus"], "by": "matcher", "split": split,
                     **({"doubt": got["doubt"]} if got["doubt"] else {}),
                     "date": time.strftime("%Y-%m-%d")})
     return pair_row(rule, split, artifact, parent, cid, gots)
@@ -2652,12 +2704,13 @@ def pair_row(rule, split, artifact, parent, cid, gots):
     где дефект найден, у каждого имени по своему числу ответов (в прерванном запуске их
     бывает поровну не всегда); лишние — среднее; сомнение — все находки на строках пропущенных
     дефектов. answers — сколько ответов стоит за каждой долей."""
-    counts, extras, doubt = {parent: {}, cid: {}}, {parent: [], cid: []}, {parent: {}, cid: {}}
+    counts, extras, doubt, bonus = {parent: {}, cid: {}}, {parent: [], cid: []}, {parent: {}, cid: {}}, {parent: [], cid: []}
     for name, got_list in gots.items():
         for got in got_list:
             for d in rule["planted"]:
                 counts[name][d] = counts[name].get(d, 0) + (d in got["found"])
             extras[name].append(got["extras"])
+            bonus[name].append(len(got.get("bonus") or []))  # найденные неподсаженные — сигнал, не условие приёма
             for d, near in got["doubt"].items():
                 doubt[name].setdefault(d, []).extend(near)
     return {"artifact": artifact, "split": split,
@@ -2665,6 +2718,7 @@ def pair_row(rule, split, artifact, parent, cid, gots):
             "scores": {name: {d: round(c / max(1, len(gots.get(name) or [])), 2) for d, c in counts[name].items()}
                        for name in (parent, cid)},
             "extras": {name: round(sum(v) / max(1, len(v)), 2) for name, v in extras.items()},
+            "bonus": {name: round(sum(v) / max(1, len(v)), 2) for name, v in bonus.items()},
             "doubt": {name: ds for name, ds in doubt.items() if ds}}
 
 
@@ -2765,10 +2819,11 @@ def recheck_run(run_dir, table):
         if (art, split) not in order:
             order.append((art, split))
         gots.setdefault((who, art), []).append(g)
+        fp = observed_text(saved, prompt_file)
         answers.append({"run": run_dir.name, "output": f"{name}.json", "artifact": art,
-                        "candidate": who, "role": role, "seat": rec.get("seat"),
-                        "model": rec.get("model"), "text": observed_text(saved, prompt_file),
-                        "found": g["found"], "extras": g["extras"], "by": "matcher", "split": split,
+                        "candidate": role_name(role, who, fp), "role": role, "seat": rec.get("seat"),
+                        "model": rec.get("model"), "text": fp,
+                        "found": g["found"], "extras": g["extras"], "bonus": g["bonus"], "by": "matcher", "split": split,
                         **({"doubt": g["doubt"]} if g["doubt"] else {}), "date": time.strftime("%Y-%m-%d")})
     if not order:
         raise SystemExit(f"{run_dir}: оценочных ходов пары «{parent}» и «{cid}» в журнале нет")
@@ -2864,7 +2919,8 @@ def exchange_evolve(run):
                 return finish(run, "Эволюция роли", evolve_note(
                     run, {**base, "status": "invalid", "errors": errs, "lessons": anchored_lessons(lessons, pack),
                           "evaluation": []}))
-            cid = f"v{len([c for c in cands if c != 'base']) + 1}"
+            nums = [int(m.group(1)) for c in cands for m in [re.fullmatch(r"v(\d+)", str(c))] if m]
+            cid = f"v{max(nums, default=0) + 1}"  # за номером — максимум, а не счёт: снятый v0 в нумерации не дыра
             ref = f"duet/evolve/candidates/{Path(role).stem}/{cid}.md"
             (ROOT / ref).parent.mkdir(parents=True, exist_ok=True)
             (ROOT / ref).write_text(new.strip() + "\n", encoding="utf-8")
@@ -2929,12 +2985,18 @@ def evolve_note(run, result):
                   "рост текста без роста находок — узкие правила, а не умение роли"]
     if result.get("evaluation"):
         lines += ["", "## Парная оценка (доля повторов, где дефект найден)", "",
-                  "| Артефакт | Сплит | Родитель | Кандидат | Лишние: родитель → кандидат |", "| --- | --- | --- | --- | --- |"]
+                  "| Артефакт | Сплит | Родитель | Кандидат | Лишние: родитель → кандидат | "
+                  "Неподсаженные: родитель → кандидат |", "| --- | --- | --- | --- | --- | --- |"]
         for r in result["evaluation"]:
             fmt = lambda s: ", ".join(f"{d} {v:g}" for d, v in s.items()) or "—"
+            b = r.get("bonus") or {}
             lines.append(f"| {r['artifact']} | {r['split']} | {fmt(r['scores'][result['parent']])} | "
                          f"{fmt(r['scores'][result['candidate']])} | "
-                         f"{r['extras'][result['parent']]:g} → {r['extras'][result['candidate']]:g} |")
+                         f"{r['extras'][result['parent']]:g} → {r['extras'][result['candidate']]:g} | "
+                         f"{b.get(result['parent'], 0):g} → {b.get(result['candidate'], 0):g} |")
+        lines += ["", "Лишние — находки S1/S2 вне подсаженных и вне известных неподсаженных дефектов "
+                         "(`unplanted` в таблице оценок). Неподсаженные — сколько находок стоит на строках "
+                         "известных дефектов вне списка, в среднем на ответ: сигнал тщательности, не условие приёма."]
     if result.get("reasons"):
         lines += ["", "Почему не принято:", ""] + [f"- {x}" for x in result["reasons"]]
     if any(x.startswith("оценщик не надёжен") for x in result.get("reasons", [])):
@@ -3128,11 +3190,13 @@ def score_command(a):
     print(dumps({"run": run_dir.name, "output": name, "artifact": a.artifact, "candidate": a.candidate,
                  "seat": step.get("seat"), "model": step.get("model"), **g, **by_hand}))
     if a.write:
+        fp = observed_text(saved, run_dir / "prompts" / str(step.get("prompt") or ""))
         save_observation(table, {
-            "run": run_dir.name, "output": name, "artifact": a.artifact, "candidate": a.candidate,
+            "run": run_dir.name, "output": name, "artifact": a.artifact,
+            "candidate": role_name(Path(a.role).name, a.candidate, fp),
             "role": Path(a.role).name, "seat": step.get("seat"), "model": step.get("model"),
-            "text": observed_text(saved, run_dir / "prompts" / str(step.get("prompt") or "")),
-            "found": g["found"], "extras": g["extras"], "by": "matcher", **by_hand,
+            "text": fp,
+            "found": g["found"], "extras": g["extras"], "bonus": g["bonus"], "by": "matcher", **by_hand,
             **({"doubt": g["doubt"]} if g["doubt"] else {}), "date": time.strftime("%Y-%m-%d")})
         if a.model:  # ручной ход: журнал знает только «manual», модель называет человек
             table["observations"][-1].update(model=a.model, model_by="hand")
@@ -3166,6 +3230,115 @@ def set_verdict(entry, verdict, day, **extra):
         entry["doubt"] = verdict["doubt"]
     else:
         entry.pop("doubt", None)
+
+
+def apply_candidate(a):
+    """apply — перенос кандидата, принятого кодом, в duet/roles/ со сменой эталона таблицы.
+    Шаг владельца или его уполномоченного: кандидат и обмен ничего не применяют.
+    Прежний текст роли получает имя и статус retired (наблюдения, сделанные им под именем
+    base, переименовываются — иначе base станет обозначать два текста), роль перезаписывается
+    текстом кандидата, его уроки переходят текущему тексту. Без --yes только показывает,
+    что изменится: роль перезаписывается, и список виден до записи."""
+    role = Path(str(a.role)).name
+    target = ROLES / role
+    if not target.is_file():
+        raise SystemExit(f"role: нет файла роли в duet/roles/: {role}")
+    table = load_table(a.table)
+    pool, limits, cands = load_pool(role)
+    cid = a.candidate
+    if cid == "base" or cid not in cands:
+        raise SystemExit(f"candidate {cid!r} нет в пуле кандидатов роли {role}: {POOL}")
+    entry = cands[cid]
+    old, new = target.read_text(encoding="utf-8"), candidate_text(entry.get("text")).strip()
+    if text_id(old) == text_id(new):
+        raise SystemExit(f"кандидат «{cid}» уже в роли: тексты совпадают")
+    if entry.get("status") != "accepted":
+        raise SystemExit(f"в роль переносят кандидата, принятого кодом (accepted); у «{cid}» — {entry.get('status')}"
+                         + (f": {'; '.join(entry['reasons'])}" if entry.get("reasons") else ""))
+    # прежний текст роли получает имя: кандидат с тем же текстом, а если такого в пуле нет — v0
+    former, ref = None, None
+    for name, c in cands.items():
+        try:
+            same = name not in ("base", cid) and text_id(candidate_text(c.get("text"))) == text_id(old)
+        except SystemExit:  # файл кандидата потерян: текст прежней роли это не доказывает
+            same = False
+        if same:
+            former = name
+            break
+    if former is None:
+        former, ref = "v0", f"duet/evolve/candidates/{Path(role).stem}/v0.md"
+        if former in cands:
+            raise SystemExit("прежний текст роли не совпал ни с одним кандидатом пула, а имя v0 занято: "
+                             "назовите его в пуле руками")
+    # наблюдение получает имя текста, которым сделано: прежнего — а по отпечатку и любого более старого
+    owners = {text_id(old): former}
+    for name, c in cands.items():
+        try:
+            if name != "base":  # base — всегда текущий текст, ушедшего он не «получает обратно»
+                owners.setdefault(text_id(candidate_text(c.get("text"))), name)
+        except SystemExit:  # файл кандидата потерян: его текст ни на что не притязает
+            pass
+    new_id, day = text_id(new), time.strftime("%Y-%m-%d")
+    moved = [o for o in table.get("observations", [])
+             if (o.get("role") or role) == role and o.get("candidate", "base") == "base"
+             and (o.get("text") or NO_TEXT) != new_id]
+    lessons = list(cands["base"].get("lessons", []))
+    lessons += [l for l in entry.get("lessons", []) if l.get("text") not in {x.get("text") for x in lessons}]
+    print("\n".join([
+        f"Роль {target.as_posix()}: {len(old.strip())} → {len(new)} знаков — текст кандидата «{cid}» "
+        f"(файл перезаписывается).",
+        f"Прежний текст роли → кандидат «{former}», статус retired" + (f", новый файл {ref}" if ref else " (уже в пуле)") + ".",
+        f"Наблюдения под именем base, сделанные прежним текстом: {len(moved)} — переименовываются в «{former}».",
+        f"Пул {POOL.as_posix()}: «{cid}» — accepted → applied; base наследует уроки кандидата ({len(lessons)}).",
+        f"Таблица {Path(a.table).as_posix()}: наблюдений {len(table.get('observations', []))}."]))
+    if not a.yes:
+        print("Ничего не записано. Перенос: та же команда с --yes.")
+        return 0
+    eol = "\r\n" if b"\r\n" in target.read_bytes() else "\n"  # конец строки файла роли сохраняется
+    if ref:
+        (ROOT / ref).parent.mkdir(parents=True, exist_ok=True)
+        (ROOT / ref).write_bytes((old.strip() + "\n").replace("\n", eol).encode("utf-8"))
+    target.write_bytes((new + "\n").replace("\n", eol).encode("utf-8"))
+    if former in cands:
+        cands[former].update(status="retired", replaced_by=cid, retired=day)
+    else:
+        cands[former] = {"text": ref, "parent": None, "lessons": [], "status": "retired", "replaced_by": cid,
+                         "retired": day, "origin": f"текст роли до переноса «{cid}»"}
+    entry.update(status="applied", applied=day)
+    cands["base"].update(lessons=lessons, origin=f"текст роли: перенесён из «{cid}» {day}")
+    limits["candidates"] = cands
+    pool.setdefault("roles", {})[role] = limits
+    POOL.write_text(dumps(pool), encoding="utf-8")
+    for o in moved:
+        o["candidate"] = owners.get(o.get("text"), former)
+    Path(a.table).write_text(dumps(table), encoding="utf-8")
+    print(f"Перенесено: роль, пул, таблица; прежний текст — «{former}» (retired): родителем следующей "
+          "итерации он не станет.")
+    return 0
+
+
+def role_name(role, name, fingerprint):
+    """Имя, под которым наблюдение входит в таблицу: base — только текущий текст роли.
+    Ответ прежнего текста, сделанный под именем base (пересчёт запуска до переноса
+    кандидата), получает имя этого текста из пула — иначе base обозначал бы два текста,
+    а закрытые промахи прежнего текста снова учили бы роль. Кто не доказал иное — при своём имени."""
+    if name != "base" or not fingerprint:
+        return name
+    try:
+        _, _, cands = load_pool(role)
+        current = text_id((ROLES / role).read_text(encoding="utf-8"))
+    except (SystemExit, OSError):
+        return name
+    if fingerprint == current:
+        return name
+    for cid, c in cands.items():
+        try:
+            same = cid != "base" and text_id(candidate_text(c.get("text"))) == fingerprint
+        except SystemExit:  # файл кандидата потерян: имя не доказано
+            same = False
+        if same:
+            return cid
+    return name
 
 
 def build_parser():
@@ -3229,6 +3402,12 @@ def build_parser():
     p = sub.add_parser("gc", help="уборка следов завершённых запусков (владелец): worktree-каталоги и ветки duet-run-*")
     p.add_argument("--yes", action="store_true", help="удалить (без флага — только показать кандидатов)")
     p.add_argument("--purge", action="store_true", help="удалить и каталоги duet/runs (улики обмена)")
+    p = sub.add_parser("apply", help="перенос кандидата, принятого кодом, в роль (шаг владельца или его "
+                                     "уполномоченного): прежний текст роли снимается, наблюдения таблицы переименовываются")
+    p.add_argument("--candidate", required=True, help="кандидат из пула duet/evolve/pool.json со статусом accepted")
+    p.add_argument("--role", default="second-review.md", help="роль в duet/roles/, которую перезаписывают")
+    p.add_argument("--table", default=str(SCORES), help="таблица оценок (JSON)")
+    p.add_argument("--yes", action="store_true", help="записать (без флага — только показать, что изменится)")
     p = sub.add_parser("whatif", help="пересчёт стоимости прошедшего запуска при другой раскладке моделей")
     p.add_argument("--run", required=True)
     p.add_argument("--policy", help='JSON {"место": "модель"}, например {"zcode": "glm-5.3-flash"}')
@@ -3278,6 +3457,8 @@ def main(argv=None):
         return 0
     if a.cmd == "score":
         return score_command(a)
+    if a.cmd == "apply":
+        return apply_candidate(a)
 
     resume_dir = None
     if a.cmd == "resume":

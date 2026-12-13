@@ -122,7 +122,7 @@
       "timeout": "180s",
       "timeout_second-review": "900s",
       "max_steps_second-independent": 10,
-      "timeout_second-independent": "480s",
+      "timeout_second-independent": "900s",
       "max_steps_brainstorm-feasible": 20,
       "timeout_brainstorm-feasible": "420s",
       "max_steps_redteam": 24,

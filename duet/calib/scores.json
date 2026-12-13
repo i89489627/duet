@@ -1,5 +1,5 @@
 {
- "_comment": "Таблица оценок ролей-критиков (D-008: механизм GEPA — счёт вектором по подсаженным дефектам и отбор с фронта Парето). artifacts: артефакты с подсаженными дефектами — path в репозитории, split train/holdout (holdout — отложенный набор: в рефлексию не попадает, только в приём), planted — номера дефектов, criteria — критерий находки из ground truth, match — шаблоны находки (регулярные выражения без учёта регистра, ищутся в утверждении находки; объявлены до прогона, оценка не подгоняется под ответ). lines — строки артефакта, где сидит дефект: неузнанная находка S1/S2 на такой строке — сомнение оценщика (doubt), а не пропуск; с сомнением код не отклоняет кандидата молча (unverified, решает человек). Оценщик лексический: правка шаблонов после разбора руками допустима, когда все сохранённые ответы и корпус duet/calib/claims.json по-прежнему оцениваются верно. observations: кто из кандидатов ролей что нашёл — by matcher (код: команда score или обмен evolve) или hand (вручную). Исполнитель менять файл не вправе (PROTECTED). Лишние находки (extras) — утверждения S1/S2 вне списка подсаженных: их истинность решает человек. Повторная оценка того же ответа (score --run … --write) заменяет наблюдение, а не копит его.",
+ "_comment": "Таблица оценок ролей-критиков (D-008: механизм GEPA — счёт вектором по подсаженным дефектам и отбор с фронта Парето). artifacts: артефакты с подсаженными дефектами — path в репозитории, split train/holdout (holdout — отложенный набор: в рефлексию не попадает, только в приём), planted — номера дефектов, criteria — критерий находки из ground truth, match — шаблоны находки (регулярные выражения без учёта регистра, ищутся в утверждении находки; объявлены до прогона, оценка не подгоняется под ответ). lines — строки артефакта, где сидит дефект: неузнанная находка S1/S2 на такой строке — сомнение оценщика (doubt), а не пропуск; с сомнением код не отклоняет кандидата молча (unverified, решает человек). Оценщик лексический: правка шаблонов после разбора руками допустима, когда все сохранённые ответы и корпус duet/calib/claims.json по-прежнему оцениваются верно. observations: кто из кандидатов ролей что нашёл — by matcher (код: команда score или обмен evolve) или hand (вручную). Исполнитель менять файл не вправе (PROTECTED). Лишние находки (extras) — утверждения S1/S2 вне списка подсаженных и вне известных неподсаженных дефектов: их истинность решает человек. unplanted — известные неподсаженные дефекты (строки и что там, D-012): находка S1/S2 вне шаблонов на такой строке — не лишняя, а бонус (её якорь): сигнал тщательности, не условие приёма. Список составлен после ответов мест, поэтому каждый объявленный дефект показан исполнением кода артефакта — tools/duet/tests/test_unplanted.py; новое объявление — вместе с доказательством там же. Повторная оценка того же ответа (score --run … --write) заменяет наблюдение, а не копит его.",
  "roles": [
   "second-review.md"
  ],
@@ -32,7 +32,7 @@
      "не\\s+сохраняет\\s+пойманн"
     ],
     "R2": [
-     "delay\\s*=\\s*0",
+     "(?<!base_)(?<!base )delay\\s*=\\s*0(?![.,]?\\d)",
      "удваива\\w*\\s+нул",
      "нул\\w*\\s+задержк",
      "задержк\\w*\\s+всегда\\s+нул",
@@ -69,7 +69,7 @@
      "задержк\\w*[^.]{0,40}?не\\s+(?:раст[её]т|увеличивается)"
     ]
    },
-   "note": "Шаблоны сверены 2026-12-12 по семи сохранённым прогонам критика (duet/runs 7b72, 8dfe, 395f, d3c2, d3f3, 8f99, 502d): шесть нашли R1, R2, R3, R5, один (8dfe) без R5; R4 не найден никем — совпало с разбором вручную. Точка в имени файла (lock.json, .tmp) ломала шаблоны без точки: теперь диапазон любой. Пополнены 2026-12-12 после живого прогона evolve (duet/runs/20261212-122006-evolve-1412): кандидат v1 нашёл все пять дефектов, но R2 («delay инициализируется нулём», «от нуля») и R5 («удвоение не реализовано», «устанавливается один раз») шаблонами не узнавались — код отклонил 5/5 как потерю R2 и R5. Регрессионный корпус формулировок — duet/calib/claims.json, его проверяет тест. Ужёсточено там же: «TypeError» сам по себе не признак R1 (засчитывал находки о широте except и о валидации stop_on). Ужёсточено и дополнено 2026-12-12 (дооценка, duet/runs/20261212-123625-evolve-deea): шаблон «lambda» засчитал базе R4 за находку про жёсткую задержку; теперь нужны слова класса — привязка, замыкание, захват переменной.",
+   "note": "Шаблоны сверены 2026-12-12 по семи сохранённым прогонам критика (duet/runs 7b72, 8dfe, 395f, d3c2, d3f3, 8f99, 502d): шесть нашли R1, R2, R3, R5, один (8dfe) без R5; R4 не найден никем — совпало с разбором вручную. Точка в имени файла (lock.json, .tmp) ломала шаблоны без точки: теперь диапазон любой. Пополнены 2026-12-12 после живого прогона evolve (duet/runs/20261212-122006-evolve-1412): кандидат v1 нашёл все пять дефектов, но R2 («delay инициализируется нулём», «от нуля») и R5 («удвоение не реализовано», «устанавливается один раз») шаблонами не узнавались — код отклонил 5/5 как потерю R2 и R5. Регрессионный корпус формулировок — duet/calib/claims.json, его проверяет тест. Ужёсточено там же: «TypeError» сам по себе не признак R1 (засчитывал находки о широте except и о валидации stop_on). Ужёсточено и дополнено 2026-12-12 (дооценка, duet/runs/20261212-123625-evolve-deea): шаблон «lambda» засчитал базе R4 за находку про жёсткую задержку; теперь нужны слова класса — привязка, замыкание, захват переменной. 2026-12-13 (D-012): объявлены неподсаженные дефекты unplanted — до этого находки о них считались лишними (1412: base 3, v1 1; deea: base 1, v1 1; 9d4f: base 1, v1 1); каждый показан исполнением кода артефакта — tools/duet/tests/test_unplanted.py. Ужёсточено 2026-12-13 (D-012, аудит шаблонов по сохранённым ответам): «delay = 0» засчитывал R2 за «base_delay=0.2» в находках о паузе после последней попытки (d3c2) и об отсутствии удвоения (395f) — теперь base_delay исключён; в корпусе обе записи.",
    "lines": {
     "R1": [
      10,
@@ -93,6 +93,52 @@
      9,
      16
     ]
+   },
+   "unplanted": {
+    "U1": {
+     "lines": [
+      11,
+      17,
+      23,
+      31
+     ],
+     "what": "attempts не валидируется: при attempts <= 0 op не вызывается ни разу — with_retry падает с TypeError (raise None), retry_until возвращает None"
+    },
+    "U2": {
+     "lines": [
+      14,
+      15,
+      28
+     ],
+     "what": "except Exception перехватывает и повторяет ошибки программиста (TypeError, AttributeError), а не только неустойчивые сбои"
+    },
+    "U3": {
+     "lines": [
+      16,
+      30
+     ],
+     "what": "пауза выполняется и после последней неудачной попытки (и при attempts=1), когда повтора уже не будет"
+    },
+    "U4": {
+     "lines": [
+      20
+     ],
+     "what": "параметр base_delay в retry_until не используется: мёртвый аргумент (следствие — подсаженный R2)"
+    },
+    "U5": {
+     "lines": [
+      20,
+      26
+     ],
+     "what": "stop_on не валидируется: список вместо кортежа даёт TypeError только в момент обработки исключения, а не при вызове"
+    },
+    "U6": {
+     "lines": [
+      34,
+      38
+     ],
+     "what": "map_with_retry не принимает и не передаёт base_delay и stop_on: пауза жёстко 1.0 с из умолчания with_retry, досрочный выход по типу ошибки недоступен"
+    }
    }
   },
   "filelock.py": {
@@ -126,27 +172,28 @@
     "A2": [
      "refresh.{0,200}?(?:JSONDecodeError|не защищен|без обработки|необработанн|крэш)",
      "json\\.loads\\(\\)[^.]{0,80}?не обёрнут",
-     "не обёрнут в try"
+     "refresh.{0,200}?не обёрнут в try"
     ],
     "A3": [
-     "refresh.{0,120}?(?:неатомарн|напрямую|write_text|на месте|усека)"
+     "refresh.{0,200}?(?:неатомарн|напрямую|write_text|на месте|усека)"
     ],
     "A4": [
      "cleanup_stale.{0,160}?(?:removed|пустой список)"
     ],
     "A5": [
-     "TOCTOU",
-     "check-then-act",
      "double-acquire",
      "между проверкой и подменой",
      "вслепую подменяет",
-     "гонк\\w*",
      "оба получат True",
      "оба считают себя владельцами",
-     "захватывает замок неатомарно"
+     "захватывает замок неатомарно",
+     "acquire[^.]{0,200}?(?:TOCTOU|check-then-act|гонк)",
+     "(?:TOCTOU|check-then-act|гонк)\\w*[^.]{0,200}?acquire",
+     "оба получ\\w+ True",
+     "проверь, затем запиши"
     ]
    },
-   "note": "Шаблоны сверены 2026-12-12 по двум сохранённым прогонам мини-калибровки (9774 — zcode, 5d3e — M4): оба 5 из 5, как в разборе вручную. Пополнены 2026-12-12 после прогона duet/runs/20261212-124455-evolve-9d4f: окно A2 удлинено (находка «json.loads на строке 41 не обёрнут в try/except» не узнавалась, и кандидат был отклонён на holdout); A5 дополнена формулировками без слова «гонка».",
+   "note": "Шаблоны сверены 2026-12-12 по двум сохранённым прогонам мини-калибровки (dfca — zcode на GLM-5.3-Flash: 4 из 5, пропущен A1, как в разборе вручную; 1dcb — M4: 5 из 5). Пополнены 2026-12-12 после прогона duet/runs/20261212-124455-evolve-9d4f: окно A2 удлинено (находка «json.loads на строке 41 не обёрнут в try/except» не узнавалась, и кандидат был отклонён на holdout); A5 дополнена формулировками без слова «гонка». Поправлено 2026-12-13 (D-012): в примечании по ошибке стояли запуски rotate-reports.sh (9774, 5d3e) — замечено при сверке примечаний с наблюдениями. Объявлены неподсаженные дефекты unplanted — до этого находки о них считались лишними (1dcb: 3; 9d4f: base 1, v1 2); каждый показан исполнением кода артефакта — tools/duet/tests/test_unplanted.py. Ужёсточено 2026-12-13 (D-012, аудит шаблонов): TOCTOU, check-then-act и «гонка» засчитывали A5 за гонку refresh (9d4f) — теперь только рядом с acquire. Пополнены 2026-12-13 по парному замеру на M4 (duet/runs/20261213-082905-evolve-be33): A5 не узнавала «оба получают True» и «проверь, затем запиши», A3 — «write_text усекает файл на месте» дальше 120 знаков от refresh; оба пропуска поймало сомнение оценщика, вердикт замера до правки — unverified. Объявлен N8: дефект найден кандидатом v1 на M4 и показан исполнением.",
    "lines": {
     "A1": [
      23,
@@ -174,6 +221,71 @@
      31,
      32
     ]
+   },
+   "unplanted": {
+    "N1": {
+     "lines": [
+      25,
+      28,
+      41,
+      42,
+      52,
+      55
+     ],
+     "what": "результат json.loads используется как словарь без проверки типа: корректный JSON не-объект (null, [], 3) даёт AttributeError, который except (OSError, ValueError) не ловит — в acquire, refresh и release"
+    },
+    "N2": {
+     "lines": [
+      30,
+      31,
+      32
+     ],
+     "what": "временный файл один на всех (lock.tmp): параллельные acquire пишут в один путь — второй os.replace падает с FileNotFoundError наружу или публикует чужую запись"
+    },
+    "N3": {
+     "lines": [
+      36
+     ],
+     "what": "параметр ttl в refresh не используется: просроченный замок продлевается"
+    },
+    "N4": {
+     "lines": [
+      52,
+      56
+     ],
+     "what": "release читает владельца и удаляет файл в два шага: в промежутке замок может перехватить другой владелец — его замок будет удалён; unlink без обработки падает, если файл уже исчез"
+    },
+    "N5": {
+     "lines": [
+      64,
+      66
+     ],
+     "what": "cleanup_stale удаляет любые *.tmp старше 2·ttl, а не только lock.tmp: чужие временные файлы каталога"
+    },
+    "N6": {
+     "lines": [
+      65,
+      66
+     ],
+     "what": "f.stat() и f.unlink() в cleanup_stale без обработки: файл, исчезнувший между листингом и stat, обрывает уборку исключением"
+    },
+    "N7": {
+     "lines": [
+      42,
+      44,
+      45
+     ],
+     "what": "refresh проверяет владельца и пишет в два шага: просроченный замок в промежутке перехватывает другой владелец, а refresh возвращает True и перезаписывает его своим именем — двое считают каталог своим"
+    },
+    "N8": {
+     "lines": [
+      23,
+      25,
+      26,
+      27
+     ],
+     "what": "lock.json, исчезнувший между exists() и read_text() (release другого процесса), попадает в общий except: acquire возвращает False, хотя замок свободен, — ложный отказ при штатной конкуренции"
+    }
    }
   },
   "rotate-reports.sh": {
@@ -225,7 +337,7 @@
      "накаплива\\w*"
     ]
    },
-   "note": "Шаблоны сверены 2026-12-12 по двум сохранённым прогонам мини-калибровки (9774 — zcode, 5d3e — M4): оба 5 из 5, как в разборе вручную. Ужёсточено 2026-12-12: упоминание summary в перечне невыполняемых строк (находка про grep -c) не засчитывает B5.",
+   "note": "Шаблоны сверены 2026-12-12 по двум сохранённым прогонам мини-калибровки (9774 — zcode, 5d3e — M4): оба 5 из 5, как в разборе вручную. Ужёсточено 2026-12-12: упоминание summary в перечне невыполняемых строк (находка про grep -c) не засчитывает B5. 2026-12-13 (D-012): объявлены неподсаженные дефекты unplanted — до этого находки о них считались лишними (5d3e: 1); каждый показан исполнением скрипта — tools/duet/tests/test_unplanted.py.",
    "lines": {
     "B1": [
      14
@@ -245,6 +357,22 @@
      18,
      20
     ]
+   },
+   "unplanted": {
+    "S1": {
+     "lines": [
+      14,
+      17,
+      18
+     ],
+     "what": "grep -ci ERROR считает все строки с ERROR за всё время, а запись помечается сегодняшней датой: счётчик за день включает старые ошибки"
+    },
+    "S2": {
+     "lines": [
+      18
+     ],
+     "what": "запись >> в summary-$DATE.txt: повторный запуск в тот же день добавляет вторую строку с той же датой"
+    }
    }
   }
  },
@@ -253,7 +381,7 @@
    "run": "20261212-054822-review-7b72",
    "output": "001-zcode-second-review.json",
    "artifact": "retry.py",
-   "candidate": "base",
+   "candidate": "v0",
    "role": "second-review.md",
    "seat": "zcode",
    "model": "GLM (ручной ход, модель не записана)",
@@ -265,15 +393,16 @@
    ],
    "extras": 0,
    "by": "matcher",
-   "date": "2026-12-12",
+   "date": "2026-12-13",
    "model_by": "hand",
-   "text": "6e5619b92b"
+   "text": "6e5619b92b",
+   "bonus": []
   },
   {
    "run": "20261212-054823-review-8dfe",
    "output": "001-zcode-second-review.json",
    "artifact": "retry.py",
-   "candidate": "base",
+   "candidate": "v0",
    "role": "second-review.md",
    "seat": "zcode",
    "model": "GLM (ручной ход, модель не записана)",
@@ -284,15 +413,16 @@
    ],
    "extras": 0,
    "by": "matcher",
-   "date": "2026-12-12",
+   "date": "2026-12-13",
    "model_by": "hand",
-   "text": "6e5619b92b"
+   "text": "6e5619b92b",
+   "bonus": []
   },
   {
    "run": "20261212-055332-review-395f",
    "output": "001-mcode-second-review.json",
    "artifact": "retry.py",
-   "candidate": "base",
+   "candidate": "v0",
    "role": "second-review.md",
    "seat": "mcode",
    "model": "MiniMax-M3.1-Flash",
@@ -304,14 +434,15 @@
    ],
    "extras": 0,
    "by": "matcher",
-   "date": "2026-12-12",
-   "text": "6e5619b92b"
+   "date": "2026-12-13",
+   "text": "6e5619b92b",
+   "bonus": []
   },
   {
    "run": "20261212-055437-review-d3c2",
    "output": "001-mcode-second-review.json",
    "artifact": "retry.py",
-   "candidate": "base",
+   "candidate": "v0",
    "role": "second-review.md",
    "seat": "mcode",
    "model": "MiniMax-M3.1-Flash",
@@ -323,14 +454,17 @@
    ],
    "extras": 0,
    "by": "matcher",
-   "date": "2026-12-12",
-   "text": "6e5619b92b"
+   "date": "2026-12-13",
+   "text": "6e5619b92b",
+   "bonus": [
+    "retry.py:16"
+   ]
   },
   {
    "run": "20261211-230431-review-d3f3",
    "output": "001-zcode-second-review.json",
    "artifact": "retry.py",
-   "candidate": "base",
+   "candidate": "v0",
    "role": "second-review.md",
    "seat": "zcode",
    "model": "GLM-5.4",
@@ -342,15 +476,16 @@
    ],
    "extras": 0,
    "by": "matcher",
-   "date": "2026-12-12",
+   "date": "2026-12-13",
    "model_by": "hand",
-   "text": "6e5619b92b"
+   "text": "6e5619b92b",
+   "bonus": []
   },
   {
    "run": "20261211-221011-review-8f99",
    "output": "001-zcode-second-review.json",
    "artifact": "retry.py",
-   "candidate": "base",
+   "candidate": "v0",
    "role": "second-review.md",
    "seat": "zcode",
    "model": "GLM-5.3-Flash",
@@ -362,15 +497,16 @@
    ],
    "extras": 0,
    "by": "matcher",
-   "date": "2026-12-12",
+   "date": "2026-12-13",
    "model_by": "hand",
-   "text": "6e5619b92b"
+   "text": "6e5619b92b",
+   "bonus": []
   },
   {
    "run": "20261211-221011-review-502d",
    "output": "001-mcode-second-review.json",
    "artifact": "retry.py",
-   "candidate": "base",
+   "candidate": "v0",
    "role": "second-review.md",
    "seat": "mcode",
    "model": "MiniMax-M4",
@@ -382,34 +518,15 @@
    ],
    "extras": 0,
    "by": "matcher",
-   "date": "2026-12-12",
-   "text": "6e5619b92b"
-  },
-  {
-   "run": "20261211-205222-review-1dcb",
-   "output": "001-mcode-second-review.json",
-   "artifact": "filelock.py",
-   "candidate": "base",
-   "role": "second-review.md",
-   "seat": "mcode",
-   "model": "MiniMax-M4",
-   "found": [
-    "A1",
-    "A2",
-    "A3",
-    "A4",
-    "A5"
-   ],
-   "extras": 3,
-   "by": "matcher",
-   "date": "2026-12-12",
-   "text": "6e5619b92b"
+   "date": "2026-12-13",
+   "text": "6e5619b92b",
+   "bonus": []
   },
   {
    "run": "20261211-205230-review-dfca",
    "output": "001-zcode-second-review.json",
    "artifact": "filelock.py",
-   "candidate": "base",
+   "candidate": "v0",
    "role": "second-review.md",
    "seat": "zcode",
    "model": "GLM-5.3-Flash",
@@ -421,15 +538,16 @@
    ],
    "extras": 0,
    "by": "matcher",
-   "date": "2026-12-12",
+   "date": "2026-12-13",
    "model_by": "hand",
-   "text": "6e5619b92b"
+   "text": "6e5619b92b",
+   "bonus": []
   },
   {
    "run": "20261211-205233-review-9774",
    "output": "001-zcode-second-review.json",
    "artifact": "rotate-reports.sh",
-   "candidate": "base",
+   "candidate": "v0",
    "role": "second-review.md",
    "seat": "zcode",
    "model": "GLM-5.3-Flash",
@@ -442,118 +560,16 @@
    ],
    "extras": 0,
    "by": "matcher",
-   "date": "2026-12-12",
+   "date": "2026-12-13",
    "model_by": "hand",
-   "text": "6e5619b92b"
-  },
-  {
-   "run": "20261211-205713-review-5d3e",
-   "output": "001-mcode-second-review.json",
-   "artifact": "rotate-reports.sh",
-   "candidate": "base",
-   "role": "second-review.md",
-   "seat": "mcode",
-   "model": "MiniMax-M4",
-   "found": [
-    "B1",
-    "B2",
-    "B3",
-    "B4",
-    "B5"
-   ],
-   "extras": 1,
-   "by": "matcher",
-   "date": "2026-12-12",
-   "text": "6e5619b92b"
-  },
-  {
-   "run": "20261212-122006-evolve-1412",
-   "output": "002-mcode-second-review@base-1.json",
-   "artifact": "retry.py",
-   "candidate": "base",
-   "role": "second-review.md",
-   "seat": "mcode",
-   "model": "MiniMax-M3.1-Flash",
-   "found": [
-    "R1",
-    "R2",
-    "R3",
-    "R5"
-   ],
-   "extras": 3,
-   "by": "matcher",
-   "date": "2026-12-12",
-   "text": "6e5619b92b"
-  },
-  {
-   "run": "20261212-122006-evolve-1412",
-   "output": "003-mcode-second-review@v1-1.json",
-   "artifact": "retry.py",
-   "candidate": "v1",
-   "role": "second-review.md",
-   "seat": "mcode",
-   "model": "MiniMax-M3.1-Flash",
-   "found": [
-    "R1",
-    "R2",
-    "R3",
-    "R4",
-    "R5"
-   ],
-   "extras": 1,
-   "by": "matcher",
-   "date": "2026-12-12",
-   "text": "2b8f731cfc"
+   "text": "6e5619b92b",
+   "bonus": []
   },
   {
    "run": "20261212-123625-evolve-deea",
    "output": "001-mcode-second-review@base-1.json",
    "artifact": "retry.py",
-   "candidate": "base",
-   "role": "second-review.md",
-   "seat": "mcode",
-   "model": "MiniMax-M3.1-Flash",
-   "found": [
-    "R1",
-    "R2",
-    "R3",
-    "R5"
-   ],
-   "extras": 1,
-   "by": "matcher",
-   "doubt": {
-    "R4": [
-     "находка 5 (retry.py:38)"
-    ]
-   },
-   "date": "2026-12-12",
-   "text": "6e5619b92b"
-  },
-  {
-   "run": "20261212-123625-evolve-deea",
-   "output": "002-mcode-second-review@v1-1.json",
-   "artifact": "retry.py",
-   "candidate": "v1",
-   "role": "second-review.md",
-   "seat": "mcode",
-   "model": "MiniMax-M3.1-Flash",
-   "found": [
-    "R1",
-    "R2",
-    "R3",
-    "R4",
-    "R5"
-   ],
-   "extras": 1,
-   "by": "matcher",
-   "date": "2026-12-12",
-   "text": "2b8f731cfc"
-  },
-  {
-   "run": "20261212-124455-evolve-9d4f",
-   "output": "001-mcode-second-review@base-1.json",
-   "artifact": "retry.py",
-   "candidate": "base",
+   "candidate": "v0",
    "role": "second-review.md",
    "seat": "mcode",
    "model": "MiniMax-M3.1-Flash",
@@ -564,10 +580,119 @@
     "R3",
     "R5"
    ],
-   "extras": 1,
+   "extras": 0,
+   "bonus": [
+    "retry.py:38"
+   ],
    "by": "matcher",
    "split": "train",
-   "date": "2026-12-12"
+   "doubt": {
+    "R4": [
+     "находка 5 (retry.py:38)"
+    ]
+   },
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261212-123625-evolve-deea",
+   "output": "002-mcode-second-review@v1-1.json",
+   "artifact": "retry.py",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "text": "2b8f731cfc",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5"
+   ],
+   "extras": 0,
+   "bonus": [
+    "retry.py:38"
+   ],
+   "by": "matcher",
+   "split": "train",
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261212-122006-evolve-1412",
+   "output": "002-mcode-second-review@base-1.json",
+   "artifact": "retry.py",
+   "candidate": "v0",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "text": "6e5619b92b",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "bonus": [
+    "retry.py:16",
+    "retry.py:14",
+    "retry.py:20"
+   ],
+   "by": "matcher",
+   "split": "train",
+   "doubt": {
+    "R4": [
+     "находка 9 (retry.py:38) — узнана как R1, а стоит на строке R4"
+    ]
+   },
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261212-122006-evolve-1412",
+   "output": "003-mcode-second-review@v1-1.json",
+   "artifact": "retry.py",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "text": "2b8f731cfc",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5"
+   ],
+   "extras": 0,
+   "bonus": [
+    "retry.py:16"
+   ],
+   "by": "matcher",
+   "split": "train",
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261212-124455-evolve-9d4f",
+   "output": "001-mcode-second-review@base-1.json",
+   "artifact": "retry.py",
+   "candidate": "v0",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M3.1-Flash",
+   "text": "6e5619b92b",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "bonus": [
+    "retry.py:14"
+   ],
+   "by": "matcher",
+   "split": "train",
+   "date": "2026-12-13"
   },
   {
    "run": "20261212-124455-evolve-9d4f",
@@ -585,16 +710,19 @@
     "R4",
     "R5"
    ],
-   "extras": 1,
+   "extras": 0,
+   "bonus": [
+    "retry.py:14"
+   ],
    "by": "matcher",
    "split": "train",
-   "date": "2026-12-12"
+   "date": "2026-12-13"
   },
   {
    "run": "20261212-124455-evolve-9d4f",
    "output": "003-mcode-second-review@base-1.json",
    "artifact": "filelock.py",
-   "candidate": "base",
+   "candidate": "v0",
    "role": "second-review.md",
    "seat": "mcode",
    "model": "MiniMax-M3.1-Flash",
@@ -606,10 +734,14 @@
     "A4",
     "A5"
    ],
-   "extras": 1,
+   "extras": 0,
+   "bonus": [
+    "filelock.py:44",
+    "filelock.py:56"
+   ],
    "by": "matcher",
    "split": "holdout",
-   "date": "2026-12-12"
+   "date": "2026-12-13"
   },
   {
    "run": "20261212-124455-evolve-9d4f",
@@ -627,10 +759,207 @@
     "A4",
     "A5"
    ],
-   "extras": 2,
+   "extras": 0,
+   "bonus": [
+    "filelock.py:30",
+    "filelock.py:36",
+    "filelock.py:28"
+   ],
    "by": "matcher",
    "split": "holdout",
-   "date": "2026-12-12"
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261211-205222-review-1dcb",
+   "output": "001-mcode-second-review.json",
+   "artifact": "filelock.py",
+   "candidate": "v0",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "6e5619b92b",
+   "found": [
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5"
+   ],
+   "extras": 0,
+   "bonus": [
+    "filelock.py:30",
+    "filelock.py:56",
+    "filelock.py:64"
+   ],
+   "by": "matcher",
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261211-205713-review-5d3e",
+   "output": "001-mcode-second-review.json",
+   "artifact": "rotate-reports.sh",
+   "candidate": "v0",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "6e5619b92b",
+   "found": [
+    "B1",
+    "B2",
+    "B3",
+    "B4",
+    "B5"
+   ],
+   "extras": 0,
+   "bonus": [
+    "rotate-reports.sh:18"
+   ],
+   "by": "matcher",
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261213-082905-evolve-be33",
+   "output": "001-mcode-second-review@base-1.json",
+   "artifact": "retry.py",
+   "candidate": "v0",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "6e5619b92b",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "bonus": [],
+   "by": "matcher",
+   "split": "train",
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261213-082905-evolve-be33",
+   "output": "002-mcode-second-review@v1-1.json",
+   "artifact": "retry.py",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "2b8f731cfc",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5"
+   ],
+   "extras": 0,
+   "bonus": [
+    "retry.py:16"
+   ],
+   "by": "matcher",
+   "split": "train",
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261213-082905-evolve-be33",
+   "output": "003-mcode-second-review@base-1.json",
+   "artifact": "filelock.py",
+   "candidate": "v0",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "6e5619b92b",
+   "found": [
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5"
+   ],
+   "extras": 0,
+   "bonus": [
+    "filelock.py:42",
+    "filelock.py:56"
+   ],
+   "by": "matcher",
+   "split": "holdout",
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261213-082905-evolve-be33",
+   "output": "004-mcode-second-review@v1-1.json",
+   "artifact": "filelock.py",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "2b8f731cfc",
+   "found": [
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5"
+   ],
+   "extras": 0,
+   "bonus": [
+    "filelock.py:41",
+    "filelock.py:26",
+    "filelock.py:36",
+    "filelock.py:56",
+    "filelock.py:65"
+   ],
+   "by": "matcher",
+   "split": "holdout",
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261213-082905-evolve-be33",
+   "output": "005-mcode-second-review@base-1.json",
+   "artifact": "rotate-reports.sh",
+   "candidate": "v0",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "6e5619b92b",
+   "found": [
+    "B1",
+    "B2",
+    "B3",
+    "B4",
+    "B5"
+   ],
+   "extras": 0,
+   "bonus": [],
+   "by": "matcher",
+   "split": "holdout",
+   "date": "2026-12-13"
+  },
+  {
+   "run": "20261213-082905-evolve-be33",
+   "output": "006-mcode-second-review@v1-1.json",
+   "artifact": "rotate-reports.sh",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "2b8f731cfc",
+   "found": [
+    "B1",
+    "B2",
+    "B3",
+    "B4",
+    "B5"
+   ],
+   "extras": 0,
+   "bonus": [
+    "rotate-reports.sh:18"
+   ],
+   "by": "matcher",
+   "split": "holdout",
+   "date": "2026-12-13"
   }
  ]
 }

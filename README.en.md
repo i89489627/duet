@@ -91,7 +91,7 @@ The outcome of an exchange is derived from findings and checks, not from what a 
 | `build` | Implementation in the seat's own worktree, with fixes for red checks | 1 + 3 fixes | `done` / `unverified` / `no_changes` / `fix_cap` / `checks_tampered` |
 | `handoff` | Passing a stage from one model to another | 2 | A summary; `done` only on evidence |
 | `cast` | Both seats propose a casting: who takes which role and on which model | 2 | What they agreed on and where they differ; a human applies it |
-| `evolve` | One iteration of critic-role evolution: reflection over traces of real misses, a candidate, paired evaluation against the current text | 1; with `evaluate: true` — 2 × (train + holdout) more | `accepted` / `rejected` / `unverified` / `proposed` / `invalid` / `no_traces` / `saturated`; a human applies it |
+| `evolve` | One iteration of critic-role evolution: reflection over traces of real misses, a candidate, paired evaluation against the current text | 1; with `evaluate: true` — 2 × (train + holdout) more | `accepted` / `rejected` / `unverified` / `proposed` / `invalid` / `no_traces` / `saturated`; a human carries it into the role with `apply` |
 
 A call wasted on a malformed answer counts as a call, and happens at most once per turn. Every exchange accepts `--dry-run` (the turn plan and a cost estimate, no seats called) and `--fresh` (do not reuse answers from earlier runs).
 
@@ -169,13 +169,13 @@ python tools/duet/duet.py score --run duet/runs/<id> --recheck                  
 | [`duet/roles/`](duet/roles/) | Role prompts — one file per role |
 | [`duet/specs/`](duet/specs/TEMPLATE.spec.json) | Run specs and the `TEMPLATE.spec.json` template |
 | [`duet/runs/`](duet/runs/) | Run artifacts: answers, `ledger.jsonl` with token counts, `result.json`, `report.md` |
-| [`duet/reviews/`](duet/reviews/) | Write-ups of cross-reviews of the protocol itself and of the conductor code |
-| [`duet/calibration.json`](duet/calibration.json), [`duet/calib/`](duet/calib/) | Calibration measurements: who is stronger in which role and on which tasks; artifacts with planted defects, the score table `scores.json`, the labelled claims corpus `claims.json`, the corpus of real answer points `positions.json` |
-| [`duet/evolve/`](duet/evolve/) | Pool of role candidates and accepted texts: a human carries them into `duet/roles/` |
+| [`duet/reviews/`](duet/reviews/) | Write-ups of cross-reviews of the protocol itself and of the conductor code; the D-012 decisions review |
+| [`duet/calibration.json`](duet/calibration.json), [`duet/calib/`](duet/calib/) | Calibration measurements: who is stronger in which role and on which tasks; artifacts with planted defects, the score table `scores.json` with declared unplanted defects, the labelled claims corpus `claims.json`, the corpus of real answer points `positions.json` |
+| [`duet/evolve/`](duet/evolve/) | Pool of role candidates and accepted texts: a human carries them into `duet/roles/` with the `apply` command |
 | [`duet/research/`](duet/research/) | Scans of research and external sources — input for exchanges — and the findings written after each one |
 | [`duet/memory/`](duet/memory/README.md) | Shared memory with attribution: a dated line, a conclusion, an anchor |
 | [`duet/lessons.md`](duet/lessons.md), [`duet/quota.json`](duet/quota.json) | Project lessons; a snapshot of remaining quota, filled in by a human |
-| [`tools/duet/duet.py`](tools/duet/duet.py) | The conductor: about 3,400 lines on the Python standard library |
+| [`tools/duet/duet.py`](tools/duet/duet.py) | The conductor: about 3,500 lines on the Python standard library |
 | [`tools/duet/seats.json`](tools/duet/seats.json) | Seat configuration: commands, limits, models, role classes |
 | [`tools/duet/tests/`](tools/duet/tests/) | Conductor tests on mock seats |
 | [`vendor/agentic-sdlc-kit/`](vendor/agentic-sdlc-kit/) | The previous protocol. Inactive, kept for reference |
@@ -186,16 +186,17 @@ The agents' working branch is `duet`. The `master` branch is the integrated stat
 
 | What | Status |
 | --- | --- |
-| Conductor mechanics: stopping rules, budgets and quota windows, schemas, anchor verification, worktree isolation, answer cache, `submit`/`resume`, `--dry-run`, `whatif`, `gc`; from D-009 — anchor rejection reasons, anchored questions, hints from a past review, the score table and the `evolve` exchange; from D-011 — opinion comparison by recommendation words with source linking, and verdict recomputation via `--recheck` | 213 tests on mock seats, all passing |
+| Conductor mechanics: stopping rules, budgets and quota windows, schemas, anchor verification, worktree isolation, answer cache, `submit`/`resume`, `--dry-run`, `whatif`, `gc`; from D-009 — anchor rejection reasons, anchored questions, hints from a past review, the score table and the `evolve` exchange; from D-011 — opinion comparison by recommendation words with source linking, and verdict recomputation via `--recheck`; from D-012 — declared unplanted defects and carrying a candidate into the role with `apply` | 223 tests on mock seats, all passing |
 | Seat `mcode` | Works headless through the official CLI |
 | Seat `zcode` | Manual: an app session takes the turn, the answer is accepted via `submit` |
 | `review`, live | More than twenty runs, including cross-reviews of the protocol itself and of the conductor code |
-| `second`, live | Five exchanges that reached a result: D-004, D-005, D-007, D-008, D-010 |
+| `second`, live | Six exchanges that reached a result: D-004, D-005, D-007, D-008, D-010, D-012 |
 | `build`, live | Four calibration runs. ZCode got two `done`. MiniMax's work was correct but its verdicts broke; the gaps found, H-CAL-1 and H-CAL-2, are fixed in code and covered by tests, but were not re-run live |
 | `brainstorm`, live | On a self-contained topic, 24 options and scores from both sides were produced; one of two red-team attacks succeeded |
 | `cast`, `debate`, `handoff` | Tests on mock seats only; `cast` also has a `--dry-run` |
-| `evolve`, live | Four runs on Flash. One reflection turn over traces of real misses produced a role candidate that found a planted defect no critic had found before. Recomputed on saved answers with no calls: 5/5 against 4/5 on train, 5/5 against 5/5 on holdout, status `unverified`. Whether to apply the candidate is a human decision; a measurement with repeats is deferred to the off-peak window |
-| Role grader | The weakest link: in live runs it rejected a good candidate three times in three different ways, and once the patterns were fixed the same was done by the rule against extra findings. Held in place by a corpus of 44 real wordings; when in doubt, and when the only ground is extra findings, the code never rejects a candidate silently — the status is `unverified` and a human decides; acceptance is blocked while the grader is wrong on the corpus |
+| `evolve`, live | Four runs on Flash and one paired measurement on MiniMax-M4 (6 calls). One reflection turn over traces of real misses produced a role candidate that found a planted defect no critic had found before. On M4: train 5/5 against 4/5, both holdouts 5/5 against 5/5. The run itself ended `unverified`: the grader failed to recognise one M4 finding for each text — both were caught as grader doubt; after the patterns were fixed, recomputation on saved answers with no calls gave `accepted`, and the candidate was carried into the role with `apply` |
+| Role grader | The weakest link: in live runs it rejected a good candidate three times in three different ways, and once the patterns were fixed the same was done by the rule against extra findings. Held in place by a corpus of 56 real wordings; known unplanted defects are declared in the table, each with a proof by executing the code; when in doubt, and when the only ground is extra findings, the code never rejects a candidate silently — the status is `unverified` and a human decides; acceptance is blocked while the grader is wrong on the corpus |
+| Decisions of D-009/D-010 (D-012) | Seven open decisions discussed by both seats (`mcode` on M4): three agreed, three got different verdicts, the forks were settled by checks. Applied: declaring unplanted defects, the paired measurement, and carrying the candidate into the role. Not applied: a second grader, role length as an acceptance condition, and batches of proposals. Write-up — [`duet/reviews/D-012-decisions.md`](duet/reviews/D-012-decisions.md) (Russian) |
 | Default casting | "ZCode executes, MiniMax critiques" is supported by calibration on a small sample: in review MiniMax-M4 found 14 of 15 planted defects against ZCode's 13; in implementation ZCode delivered two machine-verified results out of two |
 | M4 advisor | Off by default: in a controlled measurement it was never called, and the spread in turn cost was larger than any benefit |
 | Shared memory | Working run D-007: both sides read 3 of 4 entries and added new material beyond them |
@@ -208,11 +209,12 @@ The agents' working branch is `duet`. The `master` branch is the integrated stat
 
 - The `zcode` seat stays manual until the headless CLI can select a model.
 - The red team on the `mcode` seat is unstable on a large shortlist (H-CAL-5); the owner chooses the remedy.
-- Every critic tested on the previous role text misses the same planted defect — late binding in [`duet/calib/h6/retry.py`](duet/calib/h6/retry.py). The candidate from `evolve` found it in all three of its answers but is not applied: the status is `unverified`, the sample is small and the runs were single-shot.
-- The holdout artifacts do not declare their known unplanted defects: true findings outside the planted list count as "extra", so a thorough candidate always stays `unverified`. Declaring them in the table is the owner's decision.
-- The role grader is still regular expressions: four different weaknesses in one day. A possible remedy is a second grading pass by a model, reconciled by code; the owner decides.
+- The previous critic role text missed the same planted defect in every answer from every model, M4 included — late binding in [`duet/calib/h6/retry.py`](duet/calib/h6/retry.py). The carried-over text v1 finds it on M4 and on Flash, but the new role's effect in real reviews is not measured: if false S1/S2 findings outnumber the benefit, the role is rolled back.
+- Known unplanted defects are declared in the table (16, each with a proof by executing the code), but the list is a lower bound: on its very first M4 answer the candidate found a defect that was not there. A new declaration is accepted only together with a proof.
+- The role grader is still regular expressions, and a new model brings new wordings: on the first M4 measurement it failed to recognise one finding for each text. A second grading pass by a model is not introduced: on 19 saved answers there are no misattributions, and misses are caught as grader doubt — status `unverified`, never a silent verdict. Worth revisiting if the doubts become regular.
+- The role evolution loop is saturated: there are no misses left on train. The next iteration needs a harder train artifact, with patterns and corpus entries declared before the run.
 - The role candidate doubled in size (867 → 1,879 characters): `reflect.md` asks not to grow the text, but there is no growth cap.
-- Calibration repeats ×3 and the MiniMax-M4 measurements are deferred until the weekly quota resets.
+- Calibration repeats ×3 and repeated role measurements were not done: the M4 measurement was single-shot (6 calls). M4 spend on 2026-12-13 — 264k tokens; the remaining weekly quota is not visible to the agent, and `duet/quota.json` is empty.
 - The comparison in `second` stays lexical: contradiction candidates come from a closed list of recommendation words, and a contradiction phrased with other words will not be noticed. No real contradiction has appeared in the saved exchanges, so the rule is checked for false positives and on planted negations.
 - An observation without a role-text fingerprint is flagged with a warning but stays in the candidate's score: silently dropping paid answers is worse. Whether to exclude such observations from ranking is the owner's call.
 
