@@ -182,7 +182,7 @@ python tools/duet/duet.py score --run duet/runs/<id> --recheck                  
 
 The agents' working branch is `duet`. The `master` branch is the integrated state: it only changes through a merge, which a human performs.
 
-## Status as of 2026-12-12
+## Status as of 2026-12-13
 
 | What | Status |
 | --- | --- |
