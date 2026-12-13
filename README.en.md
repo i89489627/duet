@@ -164,18 +164,18 @@ python tools/duet/duet.py score --run duet/runs/<id> --recheck                  
 | Path | What is there |
 | --- | --- |
 | [`AGENTS.md`](AGENTS.md) | Summary of the rules and a file map: both harnesses start here |
-| [`duet/README.md`](duet/README.md) | The protocol in detail: launching, the manual seat, re-running, typical tasks |
+| [`duet/README.md`](duet/README.md) | The protocol in detail: launching, spec keys, the manual seat, re-running, typical tasks, the honest state |
 | [`duet/protocol/`](duet/protocol/01-principles.md) | Six documents: principles, roles, kinds of exchange, environment, budget, sources |
 | [`duet/roles/`](duet/roles/) | Role prompts — one file per role |
 | [`duet/specs/`](duet/specs/TEMPLATE.spec.json) | Run specs and the `TEMPLATE.spec.json` template |
 | [`duet/runs/`](duet/runs/) | Run artifacts: answers, `ledger.jsonl` with token counts, `result.json`, `report.md` |
 | [`duet/reviews/`](duet/reviews/) | Write-ups of cross-reviews of the protocol itself and of the conductor code |
-| [`duet/calibration.json`](duet/calibration.json), [`duet/calib/`](duet/calib/) | Calibration measurements: who is stronger in which role and on which tasks; artifacts with planted defects, the score table `scores.json`, the labelled claims corpus `claims.json` |
+| [`duet/calibration.json`](duet/calibration.json), [`duet/calib/`](duet/calib/) | Calibration measurements: who is stronger in which role and on which tasks; artifacts with planted defects, the score table `scores.json`, the labelled claims corpus `claims.json`, the corpus of real answer points `positions.json` |
 | [`duet/evolve/`](duet/evolve/) | Pool of role candidates and accepted texts: a human carries them into `duet/roles/` |
 | [`duet/research/`](duet/research/) | Scans of research and external sources — input for exchanges — and the findings written after each one |
 | [`duet/memory/`](duet/memory/README.md) | Shared memory with attribution: a dated line, a conclusion, an anchor |
 | [`duet/lessons.md`](duet/lessons.md), [`duet/quota.json`](duet/quota.json) | Project lessons; a snapshot of remaining quota, filled in by a human |
-| [`tools/duet/duet.py`](tools/duet/duet.py) | The conductor: about 3,100 lines on the Python standard library |
+| [`tools/duet/duet.py`](tools/duet/duet.py) | The conductor: about 3,400 lines on the Python standard library |
 | [`tools/duet/seats.json`](tools/duet/seats.json) | Seat configuration: commands, limits, models, role classes |
 | [`tools/duet/tests/`](tools/duet/tests/) | Conductor tests on mock seats |
 | [`vendor/agentic-sdlc-kit/`](vendor/agentic-sdlc-kit/) | The previous protocol. Inactive, kept for reference |
@@ -186,7 +186,7 @@ The agents' working branch is `duet`. The `master` branch is the integrated stat
 
 | What | Status |
 | --- | --- |
-| Conductor mechanics: stopping rules, budgets and quota windows, schemas, anchor verification, worktree isolation, answer cache, `submit`/`resume`, `--dry-run`, `whatif`, `gc`; from D-009 — anchor rejection reasons, anchored questions, hints from a past review, the score table and the `evolve` exchange | 200 tests on mock seats, all passing |
+| Conductor mechanics: stopping rules, budgets and quota windows, schemas, anchor verification, worktree isolation, answer cache, `submit`/`resume`, `--dry-run`, `whatif`, `gc`; from D-009 — anchor rejection reasons, anchored questions, hints from a past review, the score table and the `evolve` exchange; from D-011 — opinion comparison by recommendation words with source linking, and verdict recomputation via `--recheck` | 213 tests on mock seats, all passing |
 | Seat `mcode` | Works headless through the official CLI |
 | Seat `zcode` | Manual: an app session takes the turn, the answer is accepted via `submit` |
 | `review`, live | More than twenty runs, including cross-reviews of the protocol itself and of the conductor code |
@@ -200,7 +200,8 @@ The agents' working branch is `duet`. The `master` branch is the integrated stat
 | M4 advisor | Off by default: in a controlled measurement it was never called, and the spread in turn cost was larger than any benefit |
 | Shared memory | Working run D-007: both sides read 3 of 4 entries and added new material beyond them |
 | Research review | D-008 and D-010, both seats on Flash models: "take mechanisms, not loops"; of ten recent papers on prompt evolution and self-correction, seven are not to be taken; the bottleneck of role evolution is measuring acceptance, not generating candidates. Findings are in [`duet/research/`](duet/research/) |
-| Cross-review of D-009 and D-010 | Critic — seat `mcode` on Flash, material entirely in the prompt: 9 findings, 6 blocking, all closed in code and docs ([`duet/reviews/D-009-mcode-review.md`](duet/reviews/D-009-mcode-review.md)). The fixes were not re-reviewed |
+| Cross-review of D-009 and D-010 | Critic — seat `mcode` on Flash, material entirely in the prompt: 9 findings, 6 blocking, all closed in code and docs ([`duet/reviews/D-009-mcode-review.md`](duet/reviews/D-009-mcode-review.md)). The fixes got a delta review, REVIEW-D-011, by the same critic: 8 findings, the real ones closed in code and tests ([`duet/reviews/D-011-mcode-review.md`](duet/reviews/D-011-mcode-review.md)) |
+| Comparison of independent opinions | Contradiction candidates come from recommendation words, not from any "not": on five saved exchanges (110 real points, [`duet/calib/positions.json`](duet/calib/positions.json)) the old rule produced 16 candidates and not one real contradiction, the new one produced no false one on 118 close pairs; planted negations of real points are found. Linking takes two specific shared sources (11 links): "any two sources" gave 30 pairs, and by eye 14 of them are different topics. Recall on real wordings is not measured: the corpus holds no real contradictions |
 | Effect on decision quality | Not measured: hypotheses H2–H4 and H8 are untested, H7 is partly tested |
 
 **Open questions**
@@ -212,8 +213,10 @@ The agents' working branch is `duet`. The `master` branch is the integrated stat
 - The role grader is still regular expressions: four different weaknesses in one day. A possible remedy is a second grading pass by a model, reconciled by code; the owner decides.
 - The role candidate doubled in size (867 → 1,879 characters): `reflect.md` asks not to grow the text, but there is no growth cap.
 - Calibration repeats ×3 and the MiniMax-M4 measurements are deferred until the weekly quota resets.
+- The comparison in `second` stays lexical: contradiction candidates come from a closed list of recommendation words, and a contradiction phrased with other words will not be noticed. No real contradiction has appeared in the saved exchanges, so the rule is checked for false positives and on planted negations.
+- An observation without a role-text fingerprint is flagged with a warning but stays in the candidate's score: silently dropping paid answers is worse. Whether to exclude such observations from ranking is the owner's call.
 
-The "Honest state" section in [`duet/README.md`](duet/README.md) is partly out of date: it still says that every `mcode` turn runs with the M4 advisor, and that `build`, `brainstorm` and `handoff` have never been run live. The current state is here.
+Launching, spec keys and the honest state in detail are in [`duet/README.md`](duet/README.md); the project summary is here.
 
 ## Where to read next
 

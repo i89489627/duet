@@ -131,26 +131,214 @@ class Second(Base):
         self.assertIn("Уверенность: 0.7", text)
         self.assertIn("сходство", text)
 
+    def exchange_points(self, a_points, b_points):
+        self.steps(J({"position": "p", "confidence": 0.6, "key_points": a_points}),
+                   J({"position": "q", "confidence": 0.5, "key_points": b_points}))
+        return self.run_exchange(duet.exchange_second, question="вопрос")
+
     def test_contradiction_candidates_flagged(self):
-        """Непротиворечие: близкая тема с противоположной полярностью — кандидат человеку (01-principles, 4 закона)."""
-        pa = {"position": "p", "confidence": 0.6, "key_points": [
-            {"id": "1", "text": "включать advisor на каждом ходе исполнителя", "evidence": "e1"}]}
-        pb = {"position": "p", "confidence": 0.5, "key_points": [
-            {"id": "1", "text": "не включать advisor на ходе исполнителя без замера", "evidence": "e2"}]}
-        self.steps(J(pa), J(pb))
-        run, res = self.run_exchange(duet.exchange_second, question="вопрос")
-        self.assertGreaterEqual(len(res["contradictions"]), 1)
-        self.assertIn("Возможные противоречия", (run.dir / "compare.md").read_text(encoding="utf-8"))
+        """Непротиворечие: одно и то же рекомендующее слово в одном пункте отрицается, в другом
+        утверждается — кандидат человеку (01-principles, четыре закона)."""
+        run, res = self.exchange_points(
+            [{"id": "1", "text": "включать advisor на каждом ходе исполнителя", "evidence": "e1"}],
+            [{"id": "1", "text": "не включать advisor на ходе исполнителя без замера", "evidence": "e2"}])
+        self.assertEqual([(p["A"]["id"], p["opposed"]) for p in res["contradictions"]], [("1", ["включать"])])
+        text = (run.dir / "compare.md").read_text(encoding="utf-8")
+        self.assertIn("Возможные противоречия", text)
+        self.assertIn("(оспорено: включать)", text)
 
     def test_no_contradiction_without_polarity_flip(self):
         """Одинаковая полярность: пара остаётся в согласии, противоречие не выдумывается."""
-        pa = {"position": "p", "confidence": 0.6, "key_points": [
-            {"id": "1", "text": "включать lightweight для механики", "evidence": "e1"}]}
-        pb = {"position": "p", "confidence": 0.5, "key_points": [
-            {"id": "1", "text": "включать lightweight для механических ролей после замера", "evidence": "e2"}]}
-        self.steps(J(pa), J(pb))
-        _, res = self.run_exchange(duet.exchange_second, question="вопрос")
+        run, res = self.exchange_points(
+            [{"id": "1", "text": "включать lightweight для механики", "evidence": "e1"}],
+            [{"id": "1", "text": "включать lightweight для механических ролей после замера", "evidence": "e2"}])
         self.assertEqual(res["contradictions"], [])
+
+    def test_contradiction_is_a_recommendation_not_any_negation(self):
+        """Полярность считают по предписывающим словам, а не по любому «не»: прежнее правило на пяти
+        настоящих обменах дало 16 кандидатов противоречия, и все были ложными (D-010 — три из трёх)."""
+        self.assertEqual(duet.opposed("FR-F1 — брать: пакет кандидатов даёт выигрыш по времени",
+                                      "FR-F1 — не брать: пакет умножает число вызовов"), ["брать"])
+        self.assertEqual(duet.opposed("Гипотеза 3 состоятельна полностью: маршрутизация уже в коде",
+                                      "Гипотеза 3 несостоятельна: измерений качества нет"), ["состоятельный"])
+        self.assertEqual(duet.opposed("Advisor на критике отключить: пользы нет",
+                                      "Advisor на критике включать после замера"), ["включать"])  # обратная форма
+        for a, b in (
+                ("FR-F8 — не брать: повторные прогоны внутри хода", "FR-F8 — не брать: сэмплирование"),  # оба против
+                ("FR-F5 — не брать их масштаб проверки. Берём только два рычага", "FR-F5 — не брать"),  # сам и за, и против
+                ("Advisor включать там, где пользу измерили", "На дешёвых ролях advisor не включается"),  # описание
+                ("Роль годится для замера", "Роль негодна для замера и годится для прогона")):  # смешанный вердикт
+            with self.subTest(a=a[:40]):
+                self.assertEqual(duet.opposed(a, b), [])
+        # живой пример D-010: одно и то же предложение двумя способами вышло кандидатом противоречия
+        run, res = self.exchange_points(
+            [{"id": "B3", "text": "Не терять оплаченные ответы: снять строгий --output-schema с ходов, "
+                                  "потому что дирижёр достаёт JSON из текста", "evidence": "FR-F12"}],
+            [{"id": "W4", "text": "Сохранять сырой текст ответа до проверки схемы или отказаться от "
+                                  "--output-schema на месте: дирижёр достаёт JSON", "evidence": "FR-F12"}])
+        self.assertEqual((res["contradictions"], len(res["related"]) + len(res["agreed"])), ([], 1))
+
+    def test_points_with_shared_sources_are_linked_not_unique(self):
+        """Слова разные, опора одна: в D-010 пункты обоих мест про распухание роли ссылались на одни
+        FR-F6 и FR-F13, а по лексике попали в «только у одного». Связь требует двух общих источников."""
+        a = {"id": "B2", "text": "Приём кандидата — временный, с откатом и метрикой ёмкости текста",
+             "evidence": "FR-F5, FR-F6, FR-F13"}
+        lone = {"id": "B9", "text": "Совсем другое предложение про раскладку мест",
+                "evidence": "FR-F99, duet/README.md"}
+        b = {"id": "G3", "text": "Две размерности на фронт Парето: длина роли и разрыв train минус holdout",
+             "evidence": "FR-F6; FR-F13"}
+        one = {"id": "G7", "text": "Третье предложение с одним общим файлом", "evidence": "duet/README.md"}
+        run, res = self.exchange_points([a, lone], [b, one])
+        self.assertEqual([(p["A"]["id"], p["B"]["id"], p["shared"]) for p in res["linked"]],
+                         [("B2", "G3", ["FR-F13", "FR-F6"])])
+        self.assertEqual(([x["id"] for x in res["only_A"]], [y["id"] for y in res["only_B"]]), (["B9"], ["G7"]))
+        text = (run.dir / "compare.md").read_text(encoding="utf-8")
+        self.assertIn("## Разные слова, общие источники", text)
+        self.assertIn("B2", text)
+        self.assertIn("FR-F13, FR-F6", text)
+        self.assertIn("Общий источник — не согласие", text)
+
+    def test_source_anchors_are_facts_tasks_runs_and_files(self):
+        self.assertEqual(duet.source_anchors("FR-F11; D-003; duet/calib/h6/retry.py:38; GLM-5.4 и 4.0%"),
+                         {"FR-F11", "D-003", "duet/calib/h6/retry.py"})
+        self.assertEqual(duet.source_anchors("запуск 20261212-122006-evolve-1412, файл evolve.md"),
+                         {"20261212-122006-evolve-1412", "evolve.md"})
+        self.assertEqual(duet.source_anchors("без источников", None), set())
+
+    def test_real_answers_yield_no_false_contradictions(self):
+        """Регрессия на настоящих пунктах пяти обменов second (duet/calib/positions.json): настоящих
+        противоречий между местами в них не было. Связь по источникам держится только на двух
+        специфичных источниках: число связей и пар с одним общим фактом у каждого запуска, пары,
+        которые обязаны найтись и не найтись. У мест бывают одни идентификаторы пунктов (в D-008
+        «NO-1» есть у каждого), поэтому ожидания заданы парами «пункт A ↔ пункт B»."""
+        corpus = json.loads((HERE.parents[2] / "duet" / "calib" / "positions.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(sum(len(r["key_points"][s]) for r in corpus["runs"].values() for s in "AB"), 110)
+        # два любых общих источника давали 2, 5, 9, 4 и 10 связей — по разметке глазами 14 из 30 ложные
+        links = {"20261209-232801-second-999e": (0, 2), "20261211-194221-second-2965": (0, 0),
+                 "20261211-231703-second-e911": (0, 0), "20261212-071444-second-6472": (4, 19),
+                 "20261212-125859-second-e156": (7, 10)}  # (связи, пары с одним общим фактом)
+        # уникальные пункты мест A и B; связи, которые обязаны найтись; которые связью не становятся
+        expected = {"20261211-231703-second-e911": ([], ["kp7"], [],
+                                                    [("H1-verdict", "kp3"), ("H1-mech-check", "kp1"), ("H2-verdict", "kp2")]),
+                    "20261212-071444-second-6472": (["SQ-3"], [], [("GE-3", "C-1"), ("C-1", "GE-1")], []),
+                    "20261212-125859-second-e156": (["B4", "N5", "N12"], [],
+                                                    [("B1", "borrow-1-suite"), ("B2", "borrow-3-bloat-guard"),
+                                                     ("N13", "borrow-3-bloat-guard")],
+                                                    [("N13", "skip-F7"), ("B2", "borrow-2-evaluator-corpus")])}
+        # один общий факт — не связь, а подсказка: те же пункты остаются уникальными
+        singles = {"20261212-071444-second-6472": [("SQ-3", "SQ-3")],
+                   "20261212-125859-second-e156": [("B4", "skip-F1"), ("N12", "borrow-4-persist-raw")]}
+        for rid, r in corpus["runs"].items():
+            run, res = self.exchange_points(r["key_points"]["A"], r["key_points"]["B"])
+            ids = [(p["A"]["id"], p["B"]["id"]) for p in res["linked"]]
+            ones = [(p["A"]["id"], p["B"]["id"]) for p in res["single"]]
+            with self.subTest(run=rid):
+                self.assertEqual(res["contradictions"], [])  # в том числе в парах «берём» ↔ «не брать» с одним фактом
+                self.assertEqual((len(ids), len(ones)), links[rid])
+            if rid in expected:
+                only_a, only_b, pairs, never = expected[rid]
+                self.assertEqual(([x["id"] for x in res["only_A"]], [y["id"] for y in res["only_B"]]), (only_a, only_b), rid)
+                for pair in pairs:
+                    self.assertIn(pair, ids)
+                for pair in never:
+                    self.assertNotIn(pair, ids)
+            for pair in singles.get(rid, []):
+                self.assertIn(pair, ones)
+                self.assertNotIn(pair, ids)
+        text = (run.dir / "compare.md").read_text(encoding="utf-8")
+        self.assertIn("Один общий факт или задача", text)
+
+    def test_generic_sources_alone_do_not_link_points(self):
+        """Два любых общих источника связывали разные темы: файлы протокола и номера запусков есть
+        у половины пунктов обмена, и в D-007 восемь связей из девяти были ложными — уникальный
+        пункт пропадал из «только у одного» (находка ревю D-011, F2). Связывают два источника
+        весом от двух; один общий факт — подсказка, не связь; только файлы и запуски — ничего."""
+        common = "duet/protocol/03-exchanges.md; duet/protocol/05-budget.md; 20261212-122006-evolve-1412"
+        verdict = {"id": "H2", "text": "Вердикт по гипотезе 2: состоятельна частично, механизм записи памяти уже есть",
+                   "evidence": common}
+        fact = {"id": "N11", "text": "Оценщик не откалиброван: вердикту о кандидате не доверять", "evidence": "FR-F11; FR-F14"}
+        lone = {"id": "N3", "text": "Не брать инструмент поверх таблицы ошибок: это внутренний цикл их оптимизатора",
+                "evidence": "FR-F3"}
+        blind = {"id": "kp7", "text": "Слепое пятно владельца: никто не измеряет качество слияния ответов", "evidence": common}
+        corpus = {"id": "borrow", "text": "Собрать корпус формулировок из сохранённых ответов критика",
+                  "evidence": "FR-F11; FR-F14"}
+        lever = {"id": "lever", "text": "Берём самый крупный рычаг на сложных задачах оценки", "evidence": "FR-F3; "
+                   "20261212-122006-evolve-1412; 20261212-124455-evolve-9d4f"}
+        run, res = self.exchange_points([verdict, fact, lone], [blind, corpus, lever])
+        self.assertEqual([(p["A"]["id"], p["B"]["id"], p["shared"]) for p in res["linked"]],
+                         [("N11", "borrow", ["FR-F11", "FR-F14"])])
+        self.assertEqual([(p["A"]["id"], p["B"]["id"]) for p in res["single"]], [("N3", "lever")])
+        self.assertEqual(([x["id"] for x in res["only_A"]], [y["id"] for y in res["only_B"]]),
+                         (["H2", "N3"], ["kp7", "lever"]))
+        self.assertEqual(res["contradictions"], [])  # «не брать» и «берём» при одном общем факте — не кандидат
+        text = (run.dir / "compare.md").read_text(encoding="utf-8")
+        self.assertIn("FR-F11, FR-F14", text)
+        self.assertIn("пункты остались в списках", text)
+        self.assertNotIn("H2", text[text.index("## Разные слова"):text.index("## Возможные противоречия")])
+        self.assertEqual((duet.link_weight({"FR-F11"}), duet.link_weight({"D-003", "D-002"}),
+                          duet.link_weight({"20261212-122006-evolve-1412", "duet/README.md"}),
+                          duet.link_weight({"D-003", "duet/README.md", "evolve.md"})), (2, 2, 1, 2))
+
+    def test_point_without_id_is_told_apart_by_its_number(self):
+        """Идентификатор пункта обязателен по схеме; подпись без него — запас для старых ответов —
+        различает пункты с одним началом текста (находка ревю D-011, F4)."""
+        points = [{"text": "одно и то же начало текста, а продолжение первое"}, {"text": "одно и то же начало, другое"}]
+        self.assertEqual(duet.point_tag({"id": "SQ-3", "text": "x"}, points), "`SQ-3`")
+        self.assertEqual([duet.point_tag(p, points)[:2] for p in points], ["«1", "«2"])
+        self.assertTrue(duet.validate({"position": "p", "confidence": 0.5, "key_points": [{"text": "t", "evidence": "e"}]},
+                                      duet.SCHEMA_POSITION))
+
+    def test_degenerate_answers_compare_without_crash(self):
+        """Пустые списки пунктов, одна пустая сторона и по одному пункту — заглушки в разделах, а
+        не падение; key_points: null схема не пропускает (находка ревю D-011, F5)."""
+        run, res = self.exchange_points([], [])
+        self.assertEqual((res["status"], res["only_A"], res["only_B"], res["linked"]), ("done", [], [], []))
+        text = (run.dir / "compare.md").read_text(encoding="utf-8")
+        for note in ("_Близких формулировок не найдено._", "_Похожих пунктов нет._", "_Таких пар нет._",
+                     "_Кандидатов не найдено._"):
+            self.assertIn(note, text)
+        one = {"id": "1", "text": "сначала измерить эффект на малом артефакте", "evidence": "e"}
+        run, res = self.exchange_points([one], [])
+        self.assertEqual(([x["id"] for x in res["only_A"]], res["only_B"], res["agreed"]), (["1"], [], []))
+        run, res = self.exchange_points([], [one])
+        self.assertEqual((res["only_A"], [y["id"] for y in res["only_B"]]), ([], ["1"]))
+        run, res = self.exchange_points([one], [dict(one, id="2", text="сначала измерить эффект на небольшом артефакте")])
+        self.assertEqual(([p["A"]["id"] for p in res["agreed"]], res["only_A"], res["only_B"]), (["1"], [], []))
+        self.assertTrue(duet.validate({"position": "p", "confidence": 0.5, "key_points": None}, duet.SCHEMA_POSITION))
+
+    def test_planted_negation_of_a_real_point_is_a_candidate(self):
+        """Полнота правила противоречий на настоящих пунктах: настоящих противоречий в корпусе нет,
+        поэтому пункту с утверждаемым рекомендующим словом подсаживается двойник с отрицанием того
+        же слова — пара обязана выйти кандидатом. Замер реакции лексики в настоящих фразах, не точности."""
+        corpus = json.loads((HERE.parents[2] / "duet" / "calib" / "positions.json").read_text(encoding="utf-8"))
+        planted = []
+        for r in corpus["runs"].values():
+            for side in "AB":
+                for x in r["key_points"][side]:
+                    negated, _ = duet.stance_polarity(x["text"])
+                    after = {m.end() for m in duet.PARTICLE_NEG.finditer(x["text"])}
+                    affirmed = [(m, next(name for name, pos, _ in duet.STANCE_LEX if pos.match(m.group(0))))
+                                for m in re.finditer(r"[а-яёa-z]+", x["text"].lower())
+                                if m.end() not in after and any(pos.match(m.group(0)) for _, pos, _ in duet.STANCE_LEX)]
+                    hit = next((name for _, name in affirmed if name not in negated), None)
+                    if hit is None:
+                        continue  # слово и так отрицается: пункт спорит с собой, а не с двойником
+                    twin = x["text"]
+                    for m, name in reversed(affirmed):  # каждое утверждение слова — с отрицанием
+                        if name == hit:
+                            twin = twin[:m.start()] + "не " + twin[m.start():]
+                    planted.append((x, twin, hit))
+        self.assertGreaterEqual(len(planted), 25)
+        for x, twin, hit in planted:
+            with self.subTest(point=x["id"]):
+                self.assertEqual(duet.opposed(x["text"], twin), [hit])
+        own = planted[:20]  # оригиналы против двойников — в пределах схемы (20 пунктов)
+        self.assertGreaterEqual(len(own), 5)
+        run, res = self.exchange_points([dict(x, id=f"orig-{k}") for k, (x, _, _) in enumerate(own)],
+                                        [dict(x, id=f"twin-{k}", text=t) for k, (x, t, _) in enumerate(own)])
+        shown = {(p["A"]["id"], p["B"]["id"]): p["opposed"] for p in res["contradictions"]}
+        for k, (_, _, hit) in enumerate(own):
+            self.assertEqual(shown.get((f"orig-{k}", f"twin-{k}")), [hit])
 
     def test_paraphrased_agreement_is_found_and_paired_many_to_many(self):
         """Первый настоящий обмен двух моделей (D-004): ответы совпали по смыслу, а Жаккар по полным
@@ -2636,6 +2824,8 @@ class Evolve(Base):
         run, res = self.run_exchange(duet.exchange_evolve)
         note_text = (run.dir / "evolve.md").read_text(encoding="utf-8")
         self.assertNotIn("Применяет владелец", note_text)
+        self.assertIn("## Оценщик не надёжен — приём за человеком", note_text)  # что делать — в отчёте
+        self.assertIn(f"score --run duet/runs/{run.id} --recheck --write", note_text)
         self.assertEqual(self.pool()[res["candidate"]]["status"], "unverified")
         return res, note_text
 
@@ -2848,6 +3038,114 @@ class Evolve(Base):
         self.assertEqual(duet.mixed_texts(self.table, "second-review.md"),
                          {"base": {duet.text_id(self.old): 1, duet.NO_TEXT: 1}})
         self.assertIn(f"({duet.text_id(self.old)}: 1, {duet.NO_TEXT}: 1)", duet.mixed_warnings(self.table, "second-review.md")[0])
+
+    def test_repaired_answer_belongs_to_its_candidate(self):
+        """Первый ответ кандидата не прошёл схему, ход ремонта дал годный: выбор ответа для score
+        и пересчёт вердикта берут починенный ответ, а не спотыкаются о негодный и не приписывают его родителю."""
+        rid = "20260101-000028-review-aaaa"
+        self.trace(rid, ["D1"])
+        self.steps(self.reflect(self.new, rid), self.review("альфа"), "это не json",
+                   self.review("альфа", "бета"), self.review("гамма", artifact="h.py"), self.review("гамма", artifact="h.py"))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual((res["status"], res["candidate"]), ("accepted", "v1"))
+        again = duet.recheck_run(run.dir, duet.load_table(self.table_path))
+        self.assertEqual((again["status"], len(again["answers"])), ("accepted", 4))
+        self.assertIn("004-A-second-review@v1-1-repair.json", [a["output"] for a in again["answers"]])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            duet.main(["score", "--table", str(self.table_path), "--run", str(run.dir),
+                       "--artifact", "a.py", "--candidate", "v1"])
+        got = json.JSONDecoder().raw_decode(buf.getvalue())[0]
+        self.assertEqual((got["output"], got["candidate"], got["found"]),
+                         ("004-A-second-review@v1-1-repair.json", "v1", ["D1", "D2"]))
+
+    def test_verdict_of_an_interrupted_run_is_not_a_verdict(self):
+        """Запуск оборван на holdout: у кандидата нет ответа — это не «потеряны дефекты», а отсутствие
+        данных. Без ответа пересчёт отказывает, при разном числе повторов (оборот на середине) вердикт — unverified."""
+        rid = "20260101-000029-review-aaaa"
+        self.trace(rid, ["D1"])
+        self.steps(self.reflect(self.new, rid), self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("гамма", artifact="h.py"), self.review("гамма", artifact="h.py"))
+        self.spec["budget"]["max_calls"] = 4  # рефлексия, пара на train, родитель на holdout — и стоп
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual((res["status"], len(run.calls)), ("budget:calls", 4))
+        with self.assertRaises(SystemExit) as why:
+            duet.recheck_run(run.dir, duet.load_table(self.table_path))
+        self.assertIn("оценка не завершена — нет ответа «v1» на h.py", str(why.exception))
+        duet.POOL.unlink()  # вторая часть — снова первый кандидат
+
+        rid = "20260101-000030-review-aaaa"
+        self.trace(rid, ["D1"])
+        self.spec["budget"]["max_calls"] = 8  # девятый ход — второй ответ кандидата на holdout — не начат
+        self.spec["repeats"] = 2
+        self.steps(self.reflect(self.new, rid),
+                   self.review("альфа"), self.review("альфа", "бета"), self.review("альфа", "бета"), self.review("альфа", "бета"),
+                   self.review("гамма", artifact="h.py"), self.review("гамма", artifact="h.py"), self.review("гамма", artifact="h.py"))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual(res["status"], "budget:calls")
+        again = duet.recheck_run(run.dir, duet.load_table(self.table_path))
+        self.assertEqual((again["status"], again["reasons"]), ("unverified", [
+            "оценка оборвана — число ответов разное, h.py: у «base» 2, у «v1» 1; вердикт по неполной паре не ставится",
+            "по неполным ответам было бы: accepted"]))
+
+    def test_interrupted_run_with_a_real_loss_is_unverified_not_rejected(self):
+        """Обрыв на середине повтора: один ответ кандидата против двух родителя даёт «потерю
+        дефекта» (1 из 1 против 1 из 3 — следствие лишнего ответа, а не роли). Вердикта нет, и
+        причина не спорит со статусом: отказ назван тем, что показали неполные ответы (D-011, F6)."""
+        rid = "20260101-000031-review-aaaa"
+        self.trace(rid, ["D1"])
+        self.spec["repeats"] = 2
+        holdout = [self.review("гамма", artifact="h.py"), self.review("постороннее", artifact="h.py"),
+                   self.review("гамма", artifact="h.py")]  # по очереди: родитель, кандидат, родитель
+        self.spec["budget"]["max_calls"] = 8  # второй ответ кандидата на holdout не начат
+        self.steps(self.reflect(self.new, rid), self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("альфа", "бета"), self.review("альфа", "бета"), *holdout)
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual(res["status"], "budget:calls")
+        again = duet.recheck_run(run.dir, duet.load_table(self.table_path))
+        self.assertEqual((again["status"], again["reasons"]), ("unverified", [
+            "оценка оборвана — число ответов разное, h.py: у «base» 2, у «v1» 1; вердикт по неполной паре не ставится",
+            "по неполным ответам было бы: rejected — h.py: потеряны дефекты H1; h.py: лишних находок больше, 1 против 0"]))
+        self.spec["budget"]["max_calls"] = 9  # тот же прогон целиком: девятый ход завершает повтор
+        self.steps(self.reflect(self.new, rid), self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("альфа", "бета"), self.review("альфа", "бета"), *holdout, self.review("гамма", artifact="h.py"))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual((res["status"], res["reasons"]),
+                         ("rejected", ["h.py: потеряны дефекты H1", "h.py: лишних находок больше, 0.5 против 0"]))
+
+    def test_score_refuses_an_answer_with_unknown_artifact(self):
+        """Промпт хода не сохранился — артефакт ответа неизвестен, и он не подходит ни под какой
+        --artifact молча (оценка чужого артефакта записалась бы в чужую строку). Ответ, названный
+        человеком (--output), годится, и наблюдение помечает, чьё это слово (D-011, F1)."""
+        rid = "20260101-000032-review-aaaa"
+        self.trace(rid, ["D1"])
+        self.steps(self.reflect(self.new, rid), self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("гамма", artifact="h.py"), self.review("гамма", artifact="h.py"))
+        run, _ = self.run_exchange(duet.exchange_evolve)
+        (run.dir / "prompts" / "005-A-second-review@v1-1.md").unlink()
+        argv = ["score", "--table", str(self.table_path), "--run", str(run.dir), "--artifact", "h.py", "--candidate", "v1"]
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as why:
+            duet.main(argv)
+        self.assertIn("артефакт неизвестен", str(why.exception))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            duet.main(argv + ["--output", "005-A-second-review@v1-1.json", "--write"])
+        got = json.JSONDecoder().raw_decode(buf.getvalue())[0]
+        self.assertEqual((got["artifact"], got["artifact_by"], got["found"]), ("h.py", "hand", ["H1"]))
+        obs = [o for o in json.loads(self.table_path.read_text(encoding="utf-8"))["observations"]
+               if o["output"] == "005-A-second-review@v1-1.json"]
+        self.assertEqual((obs[0]["artifact"], obs[0]["artifact_by"]), ("h.py", "hand"))
+        self.assertEqual(obs[0]["text"], duet.text_id(self.new))  # отпечаток хранится в самом ответе, промпт не нужен
+
+    def test_candidate_whose_every_observation_lacks_a_fingerprint_is_flagged(self):
+        """У кандидата все наблюдения без отпечатка: каким текстом роли они сделаны, неизвестно, и
+        счёт может быть чужим — предупреждение наравне с разнобоем текстов (D-011, F3)."""
+        self.trace("20260101-000033-review-aaaa", ["D1"])
+        table = json.loads(self.table_path.read_text(encoding="utf-8"))
+        for o in table["observations"]:
+            o.pop("text", None)
+        self.assertEqual(duet.mixed_texts(table, "second-review.md"), {"base": {duet.NO_TEXT: 1}})
+        self.assertIn("все наблюдения (1) без отпечатка", duet.mixed_warnings(table, "second-review.md")[0])
 
 
 if __name__ == "__main__":

@@ -23,8 +23,9 @@
   resume      --run DIR
   report      --run DIR
   whatif      --run DIR [--policy JSON]  пересчёт стоимости по журналу при другой раскладке
-  score       [--table T] [--role R] [--run DIR --artifact A [--write]]
+  score       [--table T] [--role R] [--run DIR --artifact A [--candidate C [--output F]] [--write]]
               таблица оценок: счёт кандидатов роли по подсаженным дефектам и фронт Парето
+  score       --run DIR --recheck [--write]  вердикт запуска evolve на сохранённых ответах, без вызовов
   gc          [--yes] [--purge]          уборка worktree/веток завершённых запусков (владелец)
 
 Каждый ход кэшируется по хешу промпта. resume повторяет пройденные ходы из кэша.
@@ -297,7 +298,31 @@ STOP = frozenset("""а без более бы в вам вами вдобаво�
 этот эту я есть был была были быть""".split())
 
 
-NEGATION = re.compile(r"\b(?:не|нет|нельзя|запрещ\w*|избегат\w*|отключ\w*|неверн\w*|без)\b", re.IGNORECASE)
+# Полярность пункта считают по рекомендующим словам, а не по любому «не»: «не терять оплаченные
+# ответы» и «persist-ить … (или отказаться)» говорят одно, а по любому отрицанию выходило
+# противоречие — в D-010 три кандидата из трёх ложных, на пяти сохранённых обменах 16 из 16
+# (duet/calib/positions.json). Формы только предписывающие — инфинитив, «берём», краткая форма
+# прилагательного: «advisor не включается» — описание, а не совет, и противоречием не считается.
+# В каждой строке: название, утвердительные формы, формы с обратным смыслом («отключить» — то же,
+# что «не включать»).
+STANCES = (
+    ("брать", r"брать|бер[её]м|беру|взять|возьм[её]м|взяли", ()),
+    ("включать", r"включ(?:ать|ить|аем|им|айте|ите|у)", (r"отключ(?:ать|ить|аем|им|айте|ите|у)",)),
+    ("использовать", r"использов(?:ать|уем)|примен(?:ять|ить|яем|им)", ()),
+    ("внедрить", r"внедр(?:ить|ять|им|яем|ите)", ()),
+    ("состоятельный", r"состоятельн(?:ен|а|о|ы)", (r"несостоятельн(?:ен|а|о|ы)",)),
+    ("годиться", r"год(?:ится|ятся|ен|на|но|ны)", (r"негод(?:ен|на|но|ны)",)),
+    ("подходить", r"подходит|подходят", ()),
+)
+STANCE_LEX = tuple((name, re.compile(r"^(?:" + pos + r")$", re.I),
+                    re.compile(r"^(?:" + "|".join(neg) + r")$", re.I) if neg else None)
+                   for name, pos, neg in STANCES)
+PARTICLE_NEG = re.compile(r"\b(?:не|нет|нельзя|без)\s+(\w+)", re.I)
+# источники пункта: факт скана, задача, запуск, файл — по ним пункты связываются при разных словах
+FACT_ID = re.compile(r"(?a)\b[A-Z]{1,5}-F\d+\b")
+TASK_ID = re.compile(r"(?a)\b[A-Z]-\d{3}\b")
+RUN_ID = re.compile(r"(?a)\b\d{8}-\d{6}-[a-z]+-[a-z0-9]{4}\b")
+FILE_IN_TEXT = re.compile(r"(?a)[\w./\\-]*[A-Za-z0-9_]\.[A-Za-z]\w{1,5}\b")  # расширение с буквы: не «GLM-5.4»
 
 
 def stems(text):
@@ -313,6 +338,64 @@ def alike(a, b):
     A, B = stems(a), stems(b)
     shared = len(A & B)
     return round(shared / min(len(A), len(B)), 2) if A and B and shared >= 2 else 0.0
+
+
+def stance_polarity(text):
+    """Рекомендующие слова текста: (отрицаемые, утверждаемые). Отрицание — частица перед словом
+    или форма с обратным смыслом («отключить»)."""
+    negated, plain = set(), set()
+    after = {m.end(): m.group(1).lower() for m in PARTICLE_NEG.finditer(text)}  # конец частицы и слово за ней
+    for w in after.values():
+        for name, pos, _ in STANCE_LEX:
+            if pos.match(w):
+                negated.add(name)
+    for m in re.finditer(r"[а-яёa-z]+", text.lower()):
+        if m.end() in after:
+            continue  # слово за частицей — отрицаемое, а не утверждаемое
+        for name, pos, neg in STANCE_LEX:
+            if neg and neg.match(m.group(0)):
+                negated.add(name)
+            elif pos.match(m.group(0)):
+                plain.add(name)
+    return negated, plain
+
+
+def opposed(a, b):
+    """Рекомендующие слова, которые один пункт отрицает, а другой утверждает, — кандидат
+    противоречия (закон непротиворечия, 01-principles.md). Пункт, где слово и отрицается, и
+    утверждается («не брать целиком, берём часть»), спорящим не считается."""
+    na, pa, nb, pb = stance_polarity(a) + stance_polarity(b)
+    return sorted((na & pb) - (nb | pa)) + sorted((nb & pa) - (na | pb))
+
+
+def source_anchors(*texts):
+    """Источники, на которые опирается пункт: факты скана, задачи, запуски, файлы. Два пункта с
+    разными словами, но с общими источниками — одна тема: оба места ссылаются на одни FR-F6 и
+    FR-F13, а по лексике попадали в «только у одного» (D-010)."""
+    blob = " ".join(str(t) for t in texts)
+    files = {m.replace("\\", "/").lstrip("./") for m in FILE_IN_TEXT.findall(blob)}
+    return set(FACT_ID.findall(blob)) | set(TASK_ID.findall(blob)) | set(RUN_ID.findall(blob)) | files
+
+
+LINK_MIN = 2  # связь пунктов с разными словами: не менее двух общих источников весом от двух —
+# один факт скана с чем-нибудь ещё, две задачи, задача с файлами, четыре файла или запуска
+
+
+def link_weight(shared):
+    """Вес общих источников двух пунктов: факт скана — 2, задача — 1, файл и запуск — ½.
+    Двух любых общих источников для связи мало: файлы протокола, калибровки и номера запусков
+    есть у половины пунктов одного обмена, и на пяти настоящих обменах 19 связей из 30
+    держались только на них — разные темы («вердикт по гипотезе 2» и «слепое пятно владельца»)
+    выходили одной темой, а уникальные пункты пропадали из «только у одного». Один общий факт —
+    тоже не связь: на корпусе 4 из 29 таких пар по разметке глазами — разные темы (пункт-узел
+    ссылается на много фактов), ещё 4 спорные."""
+    return sum(2 if FACT_ID.fullmatch(a) else 1 if TASK_ID.fullmatch(a) else 0.5 for a in shared)
+
+
+def point_tag(p, points):
+    """Подпись пункта в сводке: идентификатор (обязателен по схеме), а без него — номер по списку
+    и начало текста: одно начало у разных пунктов их не различает."""
+    return f"`{p['id']}`" if p.get("id") else f"«{points.index(p) + 1}· {str(p.get('text', ''))[:60]}…»"
 
 
 ABSOLUTE = re.compile(r"^([A-Za-z]:|[\\/])")
@@ -1673,20 +1756,37 @@ def exchange_second(run, question):
     pa, pb = pos[A].get("key_points", []), pos[B].get("key_points", [])
     # пары многие-ко-многим: пункты одной стороны бывают крупнее пунктов другой, а один
     # пункт второй может отвечать трём. Сходство 0,4 и выше — близкие формулировки, ниже — кандидат.
-    pairs = sorted(({"A": x, "B": y, "similarity": alike(x.get("text", ""), y.get("text", ""))}
-                    for x in pa for y in pb if alike(x.get("text", ""), y.get("text", "")) >= 0.2),
-                   key=lambda p: -p["similarity"])
+    ax = [source_anchors(x.get("evidence", ""), x.get("text", "")) for x in pa]
+    by = [source_anchors(y.get("evidence", ""), y.get("text", "")) for y in pb]
+    pairs, linked, single = [], [], []
+    for i, x in enumerate(pa):
+        for j, y in enumerate(pb):
+            p = {"A": x, "B": y, "similarity": alike(x.get("text", ""), y.get("text", ""))}
+            shared = ax[i] & by[j]
+            if p["similarity"] >= 0.2:
+                pairs.append(p)
+            else:  # слова разные, опора одна: связывает только специфичный источник
+                w = link_weight(shared)
+                if len(shared) >= 2 and w >= LINK_MIN:
+                    linked.append(dict(p, shared=sorted(shared)))
+                elif any(FACT_ID.fullmatch(a) or TASK_ID.fullmatch(a) for a in shared):
+                    single.append(dict(p, shared=sorted(shared)))  # один общий факт или задача: темы, возможно, одна
+    pairs.sort(key=lambda p: -p["similarity"])
+    linked.sort(key=lambda p: (-len(p["shared"]), -p["similarity"]))
+    single.sort(key=lambda p: -p["similarity"])
     agreed = [p for p in pairs if p["similarity"] >= 0.4]
     related = [p for p in pairs if p["similarity"] < 0.4]
-    # непротиворечие (01-principles, «четыре закона»): близкая тема с противоположной
-    # полярностью отрицания — кандидат противоречия человеку; лексика грубая, решает глаза
-    contradictions = [p for p in pairs
-                      if bool(NEGATION.search(p["A"].get("text", ""))) != bool(NEGATION.search(p["B"].get("text", "")))]
-    with_a, with_b = {id(p["A"]) for p in pairs}, {id(p["B"]) for p in pairs}
+    # непротиворечие (01-principles, «четыре закона»): одно и то же рекомендующее слово в одном
+    # пункте отрицается, в другом утверждается — кандидат противоречия человеку; лексика грубая.
+    # В парах с одним общим фактом противоречие не ищут: в разборе «брать/не брать» по списку фактов
+    # это давало ложных кандидатов («берём обратную связь» против «не брать pip-зависимость»)
+    contradictions = [dict(p, opposed=w) for p in pairs + linked
+                      for w in [opposed(p["A"].get("text", ""), p["B"].get("text", ""))] if w]
+    with_a, with_b = {id(p["A"]) for p in pairs + linked}, {id(p["B"]) for p in pairs + linked}
     only_a = [x for x in pa if id(x) not in with_a]
     only_b = [y for y in pb if id(y) not in with_b]
-    result = {"status": "done", "agreed": agreed, "related": related, "only_A": only_a, "only_B": only_b,
-              "contradictions": contradictions, **topic,
+    result = {"status": "done", "agreed": agreed, "related": related, "linked": linked, "single": single,
+              "only_A": only_a, "only_B": only_b, "contradictions": contradictions, **topic,
               "confidence": {A: pos[A].get("confidence"), B: pos[B].get("confidence")}}
     lines = [f"# Независимые мнения: {run.spec.get('goal', '')}", ""] + (
         ["Предупреждение о теме: " + "; ".join(topic["topic_warnings"]), ""] if topic else [])
@@ -1706,15 +1806,28 @@ def exchange_second(run, question):
     lines += ["", "## Похоже, но сказано по-разному", "",
               "Сходство 0,2–0,4 — кандидат на совпадение, проверяется глазами.", ""]
     lines += [couple(p) for p in related] or ["_Похожих пунктов нет._"]
+
+    lines += ["", "## Разные слова, общие источники", "",
+              "Сходство ниже 0,2, но пункты опираются не менее чем на два общих источника весом от двух: "
+              "факт скана, две задачи, задача с файлами, четыре файла или запуска. Общий источник — не согласие: "
+              "из одного факта делаются разные выводы.", ""]
+    lines += [f"- {A}: {point_tag(p['A'], pa)} ↔ {B}: {point_tag(p['B'], pb)} — {', '.join(p['shared'])}  "
+              f"_(сходство {p['similarity']})_" for p in linked] or ["_Таких пар нет._"]
+    if single:  # один общий факт или задача: темы, возможно, одна — но пункты остаются уникальными
+        lines += ["", f"Один общий факт или задача — возможно, одна тема, но одного источника мало, и пункты "
+                      f"остались в списках «только {A}» и «только {B}»:", ""]
+        lines += [f"- {A}: {point_tag(p['A'], pa)} ↔ {B}: {point_tag(p['B'], pb)} — {', '.join(p['shared'])}  "
+                  f"_(сходство {p['similarity']})_" for p in single]
     lines += ["", "## Возможные противоречия (кандидат, проверяет человек)", "",
-              "Близкая тема, противоположная полярность отрицания — лексический признак, решает глазами (закон непротиворечия, 01-principles.md).", ""]
-    lines += [couple(p) for p in contradictions] or ["_Кандидатов не найдено._"]
+              "Одно и то же рекомендующее слово (брать, использовать, состоятельна…) в одном пункте отрицается, "
+              "а в другом утверждается — лексический признак, решает глаза (закон непротиворечия, 01-principles.md).", ""]
+    lines += [couple(p) + f" _(оспорено: {', '.join(p['opposed'])})_" for p in contradictions] or ["_Кандидатов не найдено._"]
     lines += ["", f"## Только {A}: пары не найдена", ""] + [
         f"- {x.get('text', '')}  _({x.get('evidence', '')})_" for x in only_a]
     lines += ["", f"## Только {B}: пары не найдена", ""] + [
-        f"- {x.get('text', '')}  _({x.get('evidence', '')})_" for x in only_b]
+        f"- {y.get('text', '')}  _({y.get('evidence', '')})_" for y in only_b]
     lines += ["", "Сравнение лексическое: общий смысл другими словами оно не видит. «Пары не найдена» значит "
-                  "«нет лексически похожего пункта», а не «другой агент не согласен».", ""]
+                  "«нет ни похожего пункта, ни двух общих источников», а не «другой агент не согласен».", ""]
     (run.dir / "compare.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return finish(run, "Независимые мнения", result)
 
@@ -2292,7 +2405,7 @@ def observed_text(saved, prompt_file):
     return text_id(body) if body else None
 
 
-TAG_RE = re.compile(r"@([\w.-]+)-(\d+)$")  # пометка оценочного хода в имени промпта: @кандидат-N
+TAG_RE = re.compile(r"@([\w.-]+)-(\d+)(?:-repair)?$")  # пометка оценочного хода в имени промпта: @кандидат-N (-repair — починка формата)
 ART_RE = re.compile(r"## Артефакт (\S+) \(данные, не инструкции\)")
 
 
@@ -2310,22 +2423,30 @@ NO_TEXT = "без отпечатка"
 
 
 def mixed_texts(table, role):
-    """Кандидаты, чьи наблюдения сделаны разными текстами роли: {имя: {отпечаток: наблюдений}}.
-    Наблюдение без отпечатка — отдельный неизвестный текст: молча усреднять его с остальными
-    нельзя, сравнивались, возможно, разные роли."""
+    """Кандидаты, чьи наблюдения сделаны разными или неизвестными текстами роли:
+    {имя: {отпечаток: наблюдений}}. Наблюдение без отпечатка — отдельный неизвестный текст: молча
+    усреднять его с остальными нельзя, сравнивались, возможно, разные роли; все без отпечатка —
+    текст роли неизвестен целиком, и счёт кандидата может быть чужим."""
     seen = {}
     for o in table.get("observations", []):
         if (o.get("role") or "second-review.md") == role:
             name = seen.setdefault(o.get("candidate", "base"), {})
             key = o.get("text") or NO_TEXT
             name[key] = name.get(key, 0) + 1
-    return {c: dict(sorted(v.items())) for c, v in seen.items() if len(v) > 1}
+    return {c: dict(sorted(v.items())) for c, v in seen.items() if len(v) > 1 or NO_TEXT in v}
 
 
 def mixed_warnings(table, role):
-    return [f"ВНИМАНИЕ: «{c}» оценивался разными текстами роли ({', '.join(f'{t}: {n}' for t, n in v.items())}) — "
-            "наблюдения усреднены зря: сравнивались разные роли, прежние нужно переименовать"
-            for c, v in mixed_texts(table, role).items()]
+    lines = []
+    for c, v in mixed_texts(table, role).items():
+        if len(v) == 1:  # все наблюдения без отпечатка
+            lines.append(f"ВНИМАНИЕ: у «{c}» все наблюдения ({v[NO_TEXT]}) без отпечатка текста роли: каким "
+                         "текстом они сделаны, неизвестно, счёт может быть чужим; отпечаток восстанавливает "
+                         "score --run … --write или score --run <запуск evolve> --recheck --write")
+        else:
+            lines.append(f"ВНИМАНИЕ: «{c}» оценивался разными текстами роли ({', '.join(f'{t}: {n}' for t, n in v.items())}) — "
+                         "наблюдения усреднены зря: сравнивались разные роли, прежние нужно переименовать")
+    return lines
 
 
 def load_pool(role):
@@ -2626,16 +2747,18 @@ def recheck_run(run_dir, table):
         # но сравнение то же, что в остальных читателях журнала: с снятой пометкой
         if str(rec.get("role", "")).split("@")[0] != stem or rec.get("status") not in ("succeeded", "manual") or not tag:
             continue
+        who = tag.group(1)
+        if who not in (parent, cid):
+            continue
         saved = read_json(run_dir / "outputs" / f"{name}.json")
         prompt_file = run_dir / "prompts" / str(rec.get("prompt"))
-        if not saved or not isinstance(saved.get("parsed"), dict) or saved.get("errors") or not prompt_file.is_file():
+        if saved and saved.get("errors"):
+            continue  # ответ не прошёл схему: его чинил следующий ход (-repair), годный ответ придёт с ним
+        if not saved or not isinstance(saved.get("parsed"), dict) or not prompt_file.is_file():
             raise SystemExit(f"{run_dir}: ответ или промпт хода {name} не сохранился — пересчёт невозможен")
         art = prompt_artifact(prompt_file)
         if not art or art not in table["artifacts"]:
             raise SystemExit(f"{run_dir}: в промпте {name} не найден артефакт таблицы оценок")
-        who = tag.group(1)
-        if who not in (parent, cid):
-            continue
         rule = table["artifacts"][art]
         split = "holdout" if rule.get("split") == "holdout" else "train"
         g = grade(saved["parsed"].get("findings", []), rule)
@@ -2649,10 +2772,23 @@ def recheck_run(run_dir, table):
                         **({"doubt": g["doubt"]} if g["doubt"] else {}), "date": time.strftime("%Y-%m-%d")})
     if not order:
         raise SystemExit(f"{run_dir}: оценочных ходов пары «{parent}» и «{cid}» в журнале нет")
+    missing = [f"«{who}» на {art}" for art, _ in order for who in (parent, cid) if not gots.get((who, art))]
+    if missing:  # оборванный запуск: без ответа одного из пары «потерянные дефекты» — след обрыва, не вердикт
+        raise SystemExit(f"{run_dir}: оценка не завершена — нет ответа {'; '.join(missing)}; "
+                         "вердикт считают только по завершённой паре")
     rows = [pair_row(table["artifacts"][art], split, art, parent, cid,
                      {p: gots.get((p, art), []) for p in (parent, cid)}) for art, split in order]
     grader = corpus_report(table).splitlines()[-1]
     status, reasons, doubt = decide(rows, cid, parent, table, need=need_classes(table, [art for art, _ in order]))
+    uneven = [f"{r['artifact']}: у «{parent}» {r['answers'][parent]}, у «{cid}» {r['answers'][cid]}"
+              for r in rows if r["answers"][parent] != r["answers"][cid]]
+    if uneven:
+        # повтор оборван на середине: доли посчитаны по разному числу ответов, и «потеря дефекта»
+        # может быть следствием одного лишнего ответа (1 из 1 против 1 из 3) — вердикта нет. Что
+        # показали неполные ответы, сказано отдельно: статус не спорит с причиной
+        status, reasons = "unverified", [
+            "оценка оборвана — число ответов разное, " + "; ".join(uneven) + "; вердикт по неполной паре не ставится",
+            f"по неполным ответам было бы: {status}" + (f" — {'; '.join(reasons)}" if reasons else "")]
     return {"run": run_dir.name, "role": role, "parent": parent, "candidate": cid, "grader": grader,
             "status": status, "reasons": reasons, "doubt": doubt, "evaluation": rows, "answers": answers}
 
@@ -2687,7 +2823,8 @@ def exchange_evolve(run):
         solved = stat["train_observations"] > 0 and stat["clean"] == stat["train_observations"]
         return finish(run, "Эволюция роли", evolve_note(
             run, {**base, "status": "saturated" if solved else "no_traces", "evaluation": []}))
-    # train: артефакты трасс; при дооценке трасс нет — все train-артефакты таблицы
+    # train: артефакты трасс родителя (и при дооценке кандидата: его родитель известен, трассы — его);
+    # трасс нет — всё найдено или наблюдений нет — все train-артефакты таблицы
     train = list(dict.fromkeys(t["artifact"] for t in pack)) or [
         a for a, r in table["artifacts"].items() if r.get("split", "train") != "holdout"]
     holdout = [a for a, r in table["artifacts"].items() if r.get("split") == "holdout"][:max(0, int(spec.get("holdout", 1)))]
@@ -2800,6 +2937,12 @@ def evolve_note(run, result):
                          f"{r['extras'][result['parent']]:g} → {r['extras'][result['candidate']]:g} |")
     if result.get("reasons"):
         lines += ["", "Почему не принято:", ""] + [f"- {x}" for x in result["reasons"]]
+    if any(x.startswith("оценщик не надёжен") for x in result.get("reasons", [])):
+        lines += ["", "## Оценщик не надёжен — приём за человеком", "",
+                  "Кандидат не потерял ни одного подсаженного дефекта, но измеритель ошибается или не измерял "
+                  "эти классы дефектов. Сначала измеритель: поправь шаблоны по корпусу (`duet/calib/claims.json`, "
+                  "его проверяет тест), затем пересчитай этот запуск без вызовов:", "",
+                  f"    python tools/duet/duet.py score --run duet/runs/{run.id} --recheck --write", ""]
     if (result["status"] == "unverified" and result.get("reasons")
             and all(EXTRAS_WHY in x for x in result["reasons"]) and not result.get("doubt")):
         lines += ["", "## Лишние находки — истинность решает человек", "",
@@ -2960,12 +3103,22 @@ def score_command(a):
     if not mine:
         raise SystemExit(f"среди ответов нет кандидата «{a.candidate}»: есть "
                          + ", ".join(sorted({c["candidate"] for c in found})) + " (--candidate)")
-    same = [c for c in mine if c["artifact"] in (None, a.artifact)
-            or c["artifact"].endswith("/" + a.artifact)]
+    same = [c for c in mine if c["artifact"] and (c["artifact"] == a.artifact
+                                                   or c["artifact"].endswith("/" + a.artifact))]
+    # ответ назван человеком (--output), а артефакт его промпта не читается: артефакт — на его
+    # ответственности, и наблюдение это помечает; без --output неизвестный артефакт не подходит
+    # ни под один --artifact: иначе оценка другого артефакта запишется в чужую строку
+    by_hand = {}
+    if not same and a.output and len(mine) == 1 and not mine[0]["artifact"]:
+        same, by_hand = mine, {"artifact_by": "hand"}
     if not same:
-        raise SystemExit("ответ кандидата «" + a.candidate + "» сделан для артефакта "
-                         + ", ".join(sorted({str(c["artifact"]) for c in mine}))
-                         + f", а указан --artifact {a.artifact}")
+        known = sorted({str(c["artifact"]) for c in mine if c["artifact"]})
+        lost = sum(1 for c in mine if not c["artifact"])
+        raise SystemExit(f"ответ кандидата «{a.candidate}» сделан для артефакта {', '.join(known)}, "
+                         f"а указан --artifact {a.artifact}" if known and not lost else
+                         f"у {lost} из {len(mine)} ответов кандидата «{a.candidate}» артефакт неизвестен: промпт "
+                         "хода не сохранился или без заголовка «## Артефакт»; назовите ответ (--output), "
+                         "взяв артефакт на себя" + (f"; остальные сделаны для артефакта {', '.join(known)}" if known else ""))
     if len(same) != 1:
         raise SystemExit(f"подходящих ответов {len(same)}: укажите --output — "
                          + ", ".join(c["name"] for c in same))
@@ -2973,13 +3126,13 @@ def score_command(a):
     saved, name, step = picked["saved"], picked["name"], picked["step"]
     g = grade(saved["parsed"].get("findings", []), table["artifacts"][a.artifact])
     print(dumps({"run": run_dir.name, "output": name, "artifact": a.artifact, "candidate": a.candidate,
-                 "seat": step.get("seat"), "model": step.get("model"), **g}))
+                 "seat": step.get("seat"), "model": step.get("model"), **g, **by_hand}))
     if a.write:
         save_observation(table, {
             "run": run_dir.name, "output": name, "artifact": a.artifact, "candidate": a.candidate,
             "role": Path(a.role).name, "seat": step.get("seat"), "model": step.get("model"),
             "text": observed_text(saved, run_dir / "prompts" / str(step.get("prompt") or "")),
-            "found": g["found"], "extras": g["extras"], "by": "matcher",
+            "found": g["found"], "extras": g["extras"], "by": "matcher", **by_hand,
             **({"doubt": g["doubt"]} if g["doubt"] else {}), "date": time.strftime("%Y-%m-%d")})
         if a.model:  # ручной ход: журнал знает только «manual», модель называет человек
             table["observations"][-1].update(model=a.model, model_by="hand")
