@@ -213,7 +213,7 @@ The agents' working branch is `duet`. The `master` branch is the integrated stat
 - Known unplanted defects are declared in the table (16, each with a proof by executing the code), but the list is a lower bound: on its very first M4 answer the candidate found a defect that was not there. A new declaration is accepted only together with a proof.
 - The role grader is still regular expressions, and a new model brings new wordings: on the first M4 measurement it failed to recognise one finding for each text. A second grading pass by a model is not introduced: on 19 saved answers there are no misattributions, and misses are caught as grader doubt — status `unverified`, never a silent verdict. Worth revisiting if the doubts become regular.
 - The role evolution loop is saturated: there are no misses left on train. The next iteration needs a harder train artifact, with patterns and corpus entries declared before the run.
-- The role candidate doubled in size (867 → 1,879 characters): `reflect.md` asks not to grow the text, but there is no growth cap.
+- The role candidate doubled in size (867 → 1,879 characters): `reflect.md` asks not to grow the text, but there is no growth cap. The direction from OpenAI's prompting guide (S27 in `duet/protocol/06-evidence.md`) — remove broad instructions one at a time and compare on the same tasks — is deferred until there is a harder train artifact: on a saturated one the comparison is insensitive, and the acceptance rule does not admit a candidate that is "the same, but shorter".
 - Calibration repeats ×3 and repeated role measurements were not done: the M4 measurement was single-shot (6 calls). M4 spend on 2026-12-13 — 264k tokens; the remaining weekly quota is not visible to the agent, and `duet/quota.json` is empty.
 - The comparison in `second` stays lexical: contradiction candidates come from a closed list of recommendation words, and a contradiction phrased with other words will not be noticed. No real contradiction has appeared in the saved exchanges, so the rule is checked for false positives and on planted negations.
 - An observation without a role-text fingerprint is flagged with a warning but stays in the candidate's score: silently dropping paid answers is worse. Whether to exclude such observations from ranking is the owner's call.
@@ -223,7 +223,7 @@ Launching, spec keys and the honest state in detail are in [`duet/README.md`](du
 ## Where to read next
 
 1. This file and [`AGENTS.md`](AGENTS.md) — the rules in brief.
-2. [`duet/protocol/01-principles.md`](duet/protocol/01-principles.md) — the 12 principles and what each rests on.
+2. [`duet/protocol/01-principles.md`](duet/protocol/01-principles.md) — the 14 principles and what each rests on.
 3. [`duet/protocol/03-exchanges.md`](duet/protocol/03-exchanges.md) — kinds of exchange, stopping rules, hypotheses.
 4. [`duet/README.md`](duet/README.md) and [`duet/protocol/04-environment.md`](duet/protocol/04-environment.md) — launching and the environment.
 5. [`duet/calibration.json`](duet/calibration.json) and [`duet/reviews/`](duet/reviews/) — what has been measured and what cross-review found.
