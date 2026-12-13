@@ -138,6 +138,9 @@ class Unplanted(unittest.TestCase):
                         self.assertIn(snippet, src[n - 1])  # строка в артефакте — та
 
     def test_every_declared_defect_is_shown_by_execution(self):
+        # без bash доказательства rotate-reports.sh не исполняются: пропуск внутри подтеста был бы
+        # тихим, а объявления остались бы в таблице. Здесь это ошибка, а не skip (REVIEW-RELEASE, F5)
+        self.assertTrue(find_bash(), "bash не найден: объявления rotate-reports.sh (S1, S2) не доказаны исполнением")
         for art, proofs in PROOFS.items():
             for x, name in proofs.items():
                 with self.subTest(defect=f"{art}/{x}"):

@@ -255,7 +255,7 @@ class Second(Base):
         """Два любых общих источника связывали разные темы: файлы протокола и номера запусков есть
         у половины пунктов обмена, и в D-007 восемь связей из девяти были ложными — уникальный
         пункт пропадал из «только у одного» (находка ревю D-011, F2). Связывают два источника
-        весом от двух; один общий факт — подсказка, не связь; только файлы и запуски — ничего."""
+        весом от двух; один общий факт — подсказка, не связь; два общих файла или запуска — ничего."""
         common = "duet/protocol/03-exchanges.md; duet/protocol/05-budget.md; 20261212-122006-evolve-1412"
         verdict = {"id": "H2", "text": "Вердикт по гипотезе 2: состоятельна частично, механизм записи памяти уже есть",
                    "evidence": common}
@@ -282,14 +282,29 @@ class Second(Base):
                           duet.link_weight({"20261212-122006-evolve-1412", "duet/README.md"}),
                           duet.link_weight({"D-003", "duet/README.md", "evolve.md"})), (2, 2, 1, 2))
 
+    def test_four_common_files_link_but_two_do_not(self):
+        """Файл и запуск весят по ½: двух общих мало, четыре общих файла или запуска связывают —
+        так пишет compare.md. Протокол говорил «только общие файлы и запуски не учитываются» и тем
+        врал (REVIEW-RELEASE, F6); в пяти сохранённых обменах таких связей не было — правило закреплено."""
+        four = "duet/README.md; duet/lessons.md; AGENTS.md; evolve.md"
+        run, res = self.exchange_points(
+            [{"id": "L1", "text": "перенести роль в отдельный каталог", "evidence": four},
+             {"id": "L2", "text": "запускать проверку каждые десять минут", "evidence": "duet/README.md; AGENTS.md"}],
+            [{"id": "R1", "text": "сначала измерить цену хода на малом артефакте", "evidence": four},
+             {"id": "R2", "text": "убрать повтор из ответа исполнителя", "evidence": "duet/README.md; AGENTS.md"}])
+        self.assertEqual([(p["A"]["id"], p["B"]["id"], p["shared"]) for p in res["linked"]],
+                         [("L1", "R1", ["AGENTS.md", "duet/README.md", "duet/lessons.md", "evolve.md"])])
+        self.assertEqual(res["single"], [])  # без общего факта или задачи подсказки нет
+        self.assertEqual(([x["id"] for x in res["only_A"]], [y["id"] for y in res["only_B"]]), (["L2"], ["R2"]))
+
     def test_point_without_id_is_told_apart_by_its_number(self):
         """Идентификатор пункта обязателен по схеме; подпись без него — запас для старых ответов —
         различает пункты с одним началом текста (находка ревю D-011, F4)."""
         points = [{"text": "одно и то же начало текста, а продолжение первое"}, {"text": "одно и то же начало, другое"}]
         self.assertEqual(duet.point_tag({"id": "SQ-3", "text": "x"}, points), "`SQ-3`")
         self.assertEqual([duet.point_tag(p, points)[:2] for p in points], ["«1", "«2"])
-        self.assertTrue(duet.validate({"position": "p", "confidence": 0.5, "key_points": [{"text": "t", "evidence": "e"}]},
-                                      duet.SCHEMA_POSITION))
+        self.assertEqual(duet.validate({"position": "p", "confidence": 0.5, "key_points": [{"text": "t", "evidence": "e"}]},
+                                      duet.SCHEMA_POSITION), ["$.key_points[0].id: нет обязательного поля"])
 
     def test_degenerate_answers_compare_without_crash(self):
         """Пустые списки пунктов, одна пустая сторона и по одному пункту — заглушки в разделах, а
@@ -307,7 +322,19 @@ class Second(Base):
         self.assertEqual((res["only_A"], [y["id"] for y in res["only_B"]]), ([], ["1"]))
         run, res = self.exchange_points([one], [dict(one, id="2", text="сначала измерить эффект на небольшом артефакте")])
         self.assertEqual(([p["A"]["id"] for p in res["agreed"]], res["only_A"], res["only_B"]), (["1"], [], []))
-        self.assertTrue(duet.validate({"position": "p", "confidence": 0.5, "key_points": None}, duet.SCHEMA_POSITION))
+        # validate возвращает список ошибок (пустой — годится): null схема отвергает, и до exchange_second
+        # такой ответ не доходит — одна попытка ремонта, затем остановка обмена, а не TypeError (REVIEW-RELEASE, F1)
+        self.assertEqual(duet.validate({"position": "p", "confidence": 0.5, "key_points": None}, duet.SCHEMA_POSITION),
+                         ["$.key_points: ожидался array, получен NoneType"])
+        bad = J({"position": "p", "confidence": 0.5, "key_points": None})
+        good = J({"position": "q", "confidence": 0.5, "key_points": []})
+        self.steps(bad, good, good)  # ответ с null исправлен ремонтом
+        run, res = self.run_exchange(duet.exchange_second, question="вопрос")
+        self.assertEqual(res["status"], "done")
+        self.assertEqual(len([p for p in (run.dir / "prompts").glob("*second-independent-repair.md")]), 1)
+        self.steps(bad, bad)  # null и после ремонта: обмен остановлен, список пунктов не читался
+        run, res = self.run_exchange(duet.exchange_second, question="вопрос")
+        self.assertEqual((res["status"], (run.dir / "compare.md").exists()), ("seat:invalid", False))
 
     def test_planted_negation_of_a_real_point_is_a_candidate(self):
         """Полнота правила противоречий на настоящих пунктах: настоящих противоречий в корпусе нет,
@@ -2387,6 +2414,30 @@ class Scores(Base):
         self.assertIn("Находки на строках известных неподсаженных дефектов — в среднем на ответ: «v1» (A, m) 2",
                       duet.table_report(self.table, "second-review.md"))
 
+    def test_table_report_marks_applied_and_retired_by_the_pool(self):
+        """Пометки «— в роли» и «— снят» берутся из пула по имени кандидата. Пула нет, он битый или
+        не той формы — счёт печатается без пометок, а не падает (REVIEW-RELEASE, F7)."""
+        self.observe("v0", "A", "a.py", ["D1"])
+        self.observe("v1", "A", "a.py", ["D1", "D2"])
+        self.assertIn("| A | m | v1 |", duet.table_report(self.table, "second-review.md"))  # пула нет
+        duet.POOL.parent.mkdir(parents=True, exist_ok=True)
+        for text, line in (({"roles": {"second-review.md": {"candidates": {
+            "v0": {"text": "старый текст", "status": "retired"},
+            "v1": {"text": "новый текст", "status": "applied"}}}}}, "| A | m | v1 — в роли |"),
+                           ({"roles": {"second-review.md": {"candidates": {
+            "v0": {"text": "старый текст", "status": "applied"}}}}},
+                            "| A | m | v0 — в роли |")):  # смотрят только на кандидата из таблицы
+            duet.POOL.write_text(json.dumps(text), encoding="utf-8")
+            report = duet.table_report(self.table, "second-review.md")
+            self.assertIn(line, report)
+            self.assertIn("| A | m | v0 — снят |" if "v1 — в роли" in line else "| A | m | v1 |", report)
+        for broken in ("{не json", json.dumps({"roles": "не объект"}), json.dumps([1, 2])):  # пул не читается
+            duet.POOL.write_text(broken, encoding="utf-8")
+            report = duet.table_report(self.table, "second-review.md")
+            self.assertIn("| A | m | v1 |", report)
+            self.assertNotIn(" — в роли", report)
+            self.assertNotIn(" — снят", report)
+
     def test_table_rejects_a_broken_unplanted_declaration(self):
         """Объявление без строк, со строкой вне файла или с именем подсаженного — не читается: иначе
         «известный дефект» оправдал бы любую находку."""
@@ -2408,6 +2459,13 @@ class Scores(Base):
         self.table["artifacts"]["a.py"]["unplanted"] = {"U1": {"lines": [1, 3], "what": "годное объявление"}}
         path.write_text(json.dumps(self.table), encoding="utf-8")
         self.assertEqual(duet.load_table(path)["artifacts"]["a.py"]["unplanted"], self.table["artifacts"]["a.py"]["unplanted"])
+        art.unlink()  # артефакта нет (опечатка в path, файл переименован): без файла любая строка «известная»
+        with self.assertRaises(SystemExit) as stopped:
+            duet.load_table(path)
+        self.assertIn("артефакт a.py не найден", str(stopped.exception))
+        self.table["artifacts"]["a.py"]["unplanted"] = {}
+        path.write_text(json.dumps(self.table), encoding="utf-8")
+        self.assertEqual(duet.load_table(path)["artifacts"]["a.py"]["unplanted"], {})  # без объявлений файл не нужен
 
     def test_unrecognised_finding_on_a_defect_line_is_doubt_not_a_miss(self):
         """Оценщик лексический: в живом прогоне D-009 он не узнал две верные формулировки и отклонил кандидата 5/5."""
@@ -2474,7 +2532,7 @@ class Scores(Base):
     def test_score_table_matches_the_labelled_corpus(self):
         """Настоящие формулировки критиков с разметкой руками: правка шаблонов не должна их ломать."""
         claims = json.loads((HERE.parents[2] / "duet" / "calib" / "claims.json").read_text(encoding="utf-8"))
-        table = duet.load_table()
+        table = self.real_table()
         n = 0
         for art, items in claims["artifacts"].items():
             for e in items:
@@ -2513,9 +2571,16 @@ class Scores(Base):
         with self.assertRaises(SystemExit):
             duet.load_table(path)
 
+    def real_table(self):
+        """Настоящая таблица — с настоящим ROOT: строки объявленных неподсаженных дефектов сверяются
+        с настоящими артефактами, а не с пустой песочницей (REVIEW-RELEASE, F2)."""
+        real, duet.ROOT = duet.ROOT, HERE.parents[2]
+        self.addCleanup(setattr, duet, "ROOT", real)
+        return duet.load_table()
+
     def test_repository_table_is_valid(self):
-        table = duet.load_table()  # настоящая duet/calib/scores.json
-        repo = HERE.parents[2]  # в тесте ROOT и POOL — песочница: пул и роль читают из репозитория
+        table = self.real_table()  # настоящая duet/calib/scores.json
+        repo = HERE.parents[2]  # пул и роль читают из репозитория
         pool = json.loads((repo / "duet" / "evolve" / "pool.json").read_text(encoding="utf-8"))["roles"]["second-review.md"]["candidates"]
         current = duet.text_id((repo / "duet" / "roles" / "second-review.md").read_text(encoding="utf-8"))
         self.assertEqual(sorted(table["artifacts"]), ["filelock.py", "retry.py", "rotate-reports.sh"])
@@ -3126,6 +3191,76 @@ class Evolve(Base):
         table = json.loads(self.table_path.read_text(encoding="utf-8"))
         self.assertEqual(sorted((o["candidate"], o["run"]) for o in table["observations"]), [("v0", rid), ("v1", rid2)])
         self.assertEqual(duet.mixed_texts(table, "second-review.md"), {})
+
+    def test_apply_leaves_unproven_observations_under_base(self):
+        """Наблюдение под именем base без отпечатка текста роли или с неизвестным отпечатком перенос
+        не приписывает ушедшему тексту: чей оно — не доказано. Остаётся под base (mixed_texts
+        предупредит), план называет число таких (REVIEW-RELEASE, F3)."""
+        self.sandbox_roles(self.old)
+        rid = "20260101-000033-review-aaaa"
+        self.trace(rid, ["D1"])  # отпечаток прежнего текста: уходит под имя v0
+        made = self.table["observations"][-1]
+        self.table["observations"] += [{**made, "run": "20260101-000034-review-bbbb", "text": ""},
+                                       {**made, "run": "20260101-000035-review-cccc", "text": "неизвестный-отпечаток"}]
+        self.save_table()
+        self.accepted_pool()
+        argv = ["apply", "--candidate", "v1", "--table", str(self.table_path)]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(duet.main(argv), 0)
+        self.assertIn("1 переименовываются в «v0»", buf.getvalue())
+        self.assertIn("2 без отпечатка или с неизвестным отпечатком остаются под base", buf.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(duet.main(argv + ["--yes"]), 0)
+        table = json.loads(self.table_path.read_text(encoding="utf-8"))
+        self.assertEqual({(o["candidate"], o["run"]) for o in table["observations"]},
+                         {("v0", rid), ("base", "20260101-000034-review-bbbb"), ("base", "20260101-000035-review-cccc")})
+        self.assertTrue(duet.mixed_warnings(table, "second-review.md"))  # под base — разные тексты: предупреждение
+
+    def test_interrupted_transfer_is_finished_by_the_same_command(self):
+        """Перенос пишется в порядке «снятый текст, таблица, пул, роль». Обрыв перед любым из файлов
+        завершается повтором той же команды; роль, правленую руками при статусе applied, перенос
+        не перезаписывает (REVIEW-RELEASE, F4)."""
+        target = self.sandbox_roles(self.old)
+        argv = ["apply", "--candidate", "v1", "--table", str(self.table_path), "--yes"]
+        names = ["v0.md", "scores.json", "pool.json", "second-review.md"]
+        folders = (target.parent, duet.POOL.parent, self.table_path.parent, duet.ROOT / "duet/evolve/candidates/second-review")
+        for i, stop_at in enumerate(names):
+            rid = f"20260101-00003{i + 3}-review-aaaa"
+            target.write_bytes(self.old.replace("\n", "\r\n").encode("utf-8"))  # исходное состояние переноса
+            self.table["observations"] = []
+            self.trace(rid, ["D1"])
+            self.save_table()
+            self.accepted_pool()
+            replace = duet.os.replace
+
+            def failing(tmp, path):  # файл занят (антивирус): подмена срывается и после повторов
+                if Path(path).name == stop_at:
+                    raise PermissionError("файл занят")
+                return replace(tmp, path)
+
+            duet.os.replace = failing
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(PermissionError):
+                    duet.main(argv)
+            finally:
+                duet.os.replace = replace
+            self.assertEqual([p.name for d in folders for p in d.glob("*.tmp")], [], stop_at)  # временных не осталось
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(duet.main(argv), 0)  # тот же повтор — перенос доведён
+            self.assertEqual(target.read_bytes(), (self.new.strip() + "\n").replace("\n", "\r\n").encode("utf-8"), stop_at)
+            pool = self.pool()
+            self.assertEqual((pool["v1"]["status"], pool["v0"]["status"], pool["v0"]["replaced_by"]),
+                             ("applied", "retired", "v1"), stop_at)
+            table = json.loads(self.table_path.read_text(encoding="utf-8"))
+            self.assertEqual({(o["candidate"], o["run"]) for o in table["observations"]}, {("v0", rid)}, stop_at)
+            self.assertEqual([p.name for d in folders for p in d.glob("*.tmp")], [], stop_at)
+        target.write_bytes((self.new.strip() + "\n- Правка руками.\n").replace("\n", "\r\n").encode("utf-8"))
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+            duet.main(argv)
+        self.assertIn("роль меняли вне переноса", str(stopped.exception))
+        self.assertIn("- Правка руками.", target.read_text(encoding="utf-8"))  # правку не затёрли
 
     def test_saved_answers_are_rejudged_without_paying(self):
         """После правки шаблонов вердикт запуска пересчитывается на сохранённых ответах — ноль вызовов;

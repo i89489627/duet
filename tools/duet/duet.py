@@ -38,6 +38,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -896,6 +897,34 @@ def read_json(path):
     except (OSError, ValueError):
         return None
     return obj if isinstance(obj, dict) else None
+
+
+def write_files(files):
+    """Несколько файлов — по возможности все или ничего: сначала временные файлы рядом с целевыми,
+    затем подмена по порядку. Сбой записи не оставляет половину файла; порядок в списке подобран
+    так, что оборванный перенос завершается повтором той же команды."""
+    staged = []
+    try:
+        for path, data in files:
+            tmp = Path(path).with_name(Path(path).name + ".tmp")
+            if isinstance(data, str):  # текст — с тем же переводом строк, что даёт write_text
+                tmp.write_text(data, encoding="utf-8")
+            else:
+                tmp.write_bytes(data)
+            staged.append((tmp, Path(path)))
+        for tmp, path in staged:
+            for attempt in range(3):  # антивирус на Windows держит свежий файл: подмена с повтором
+                try:
+                    os.replace(tmp, path)
+                    break
+                except PermissionError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.2)
+    finally:
+        for tmp, _ in staged:
+            if tmp.exists():
+                tmp.unlink()
 
 
 def read_ledger(path):
@@ -2229,13 +2258,16 @@ def load_table(path=None):
         declared = rule.get("unplanted") or {}
         if not isinstance(declared, dict):
             raise SystemExit(f"таблица оценок: unplanted артефакта {name} — объект «идентификатор: строки и описание»")
-        declared = rule.get("unplanted") or {}
-        if not isinstance(declared, dict):
-            raise SystemExit(f"таблица оценок: unplanted артефакта {name} — объект «идентификатор: строки и описание»")
-        for x, u in declared.items():
-            # известный неподсаженный дефект — строки в самом артефакте и описание; имя не спорит с подсаженным
+        size = 0
+        if declared:
+            # строки известного дефекта сверяются с самим артефактом: без файла любая строка считалась бы
+            # известной, и лишние находки списывались (REVIEW-RELEASE, F2)
             art = ROOT / rule["path"]
-            size = len(art.read_text(encoding="utf-8", errors="replace").splitlines()) if art.is_file() else 0
+            if not art.is_file():
+                raise SystemExit(f"таблица оценок: артефакт {name} не найден ({rule['path']}), а unplanted объявлен: "
+                                 "строки известных дефектов не с чем сверить")
+            size = len(art.read_text(encoding="utf-8", errors="replace").splitlines())
+        for x, u in declared.items():
             nums = u.get("lines") if isinstance(u, dict) else None
             if not isinstance(u, dict):
                 why = "— не объект со строками и описанием"
@@ -2245,7 +2277,7 @@ def load_table(path=None):
                 why = "без описания"
             elif x in rule["planted"]:
                 why = "с именем подсаженного"
-            elif size and not 1 <= min(nums) <= max(nums) <= size:
+            elif not 1 <= min(nums) <= max(nums) <= size:
                 why = "со строкой вне файла"
             else:
                 why = ""
@@ -2348,7 +2380,7 @@ def table_report(table, role):
     try:
         marks = {c: " — в роли" if x.get("status") == "applied" else " — снят" for c, x in load_pool(Path(role).name)[2].items()
                  if x.get("status") in ("applied", "retired")}
-    except SystemExit:  # пул не читается: счёт показывают без пометок
+    except (SystemExit, OSError, ValueError):  # пул не читается или битый: счёт показывают без пометок
         marks = {}
     lines += [f"| Место | Модель | Кандидат | " + " | ".join(coords) + " | Статус |",
               "| --- | --- | --- | " + " | ".join("---:" for _ in coords) + " | --- |"]
@@ -3221,8 +3253,7 @@ def recheck_command(a, table):
         if res["candidate"] not in cands:
             raise SystemExit(f"кандидат {res['candidate']!r} уже не в пуле: {POOL}")
         set_verdict(cands[res["candidate"]], res, time.strftime("%Y-%m-%d"), rechecked=res["run"])
-        POOL.write_text(dumps(pool), encoding="utf-8")
-        Path(a.table).write_text(dumps(table), encoding="utf-8")
+        write_files([(POOL, dumps(pool)), (Path(a.table), dumps(table))])  # пул и таблица — одной записью
         print(f"вердикт записан кандидату «{res['candidate']}» в {POOL}, наблюдения — в {a.table}")
     return 0
 
@@ -3240,9 +3271,11 @@ def apply_candidate(a):
     """apply — перенос кандидата, принятого кодом, в duet/roles/ со сменой эталона таблицы.
     Шаг владельца или его уполномоченного: кандидат и обмен ничего не применяют.
     Прежний текст роли получает имя и статус retired (наблюдения, сделанные им под именем
-    base, переименовываются — иначе base станет обозначать два текста), роль перезаписывается
-    текстом кандидата, его уроки переходят текущему тексту. Без --yes только показывает,
-    что изменится: роль перезаписывается, и список виден до записи."""
+    base, переименовываются по отпечатку текста — иначе base станет обозначать два текста),
+    роль перезаписывается текстом кандидата, его уроки переходят текущему тексту. Без --yes
+    только показывает, что изменится: роль перезаписывается, и список виден до записи.
+    Пишется в порядке «снятый текст, таблица, пул, роль» через временные файлы: оборванный
+    перенос завершается повтором этой же команды."""
     role = Path(str(a.role)).name
     target = ROLES / role
     if not target.is_file():
@@ -3256,6 +3289,17 @@ def apply_candidate(a):
     old, new = target.read_text(encoding="utf-8"), candidate_text(entry.get("text")).strip()
     if text_id(old) == text_id(new):
         raise SystemExit(f"кандидат «{cid}» уже в роли: тексты совпадают")
+    if entry.get("status") == "applied":
+        # перенос оборван после записи пула и таблицы: прежний текст снят этим кандидатом, а роль
+        # осталась прежней — дописываем её. Роль правили руками — не перенос: её не перезаписываем
+        left = [n for n, c in cands.items() if c.get("replaced_by") == cid and c.get("status") == "retired"]
+        if not any(text_id(candidate_text(cands[n].get("text"))) == text_id(old) for n in left):
+            raise SystemExit(f"у «{cid}» статус applied, но текст роли другой: роль меняли вне переноса — "
+                             "сначала верните ей текст снятого кандидата")
+        eol = "\r\n" if b"\r\n" in target.read_bytes() else "\n"  # конец строки файла роли сохраняется
+        write_files([(target, (new + "\n").replace("\n", eol).encode("utf-8"))])
+        print(f"Перенос «{cid}» был оборван до записи роли: роль дописана, пул и таблица уже перенесены.")
+        return 0
     if entry.get("status") != "accepted":
         raise SystemExit(f"в роль переносят кандидата, принятого кодом (accepted); у «{cid}» — {entry.get('status')}"
                          + (f": {'; '.join(entry['reasons'])}" if entry.get("reasons") else ""))
@@ -3286,23 +3330,30 @@ def apply_candidate(a):
     moved = [o for o in table.get("observations", [])
              if (o.get("role") or role) == role and o.get("candidate", "base") == "base"
              and (o.get("text") or NO_TEXT) != new_id]
+    # чей текст сделал наблюдение, доказывает только отпечаток: без него или с неизвестным наблюдение
+    # остаётся под именем base (его предупредит mixed_texts), а не приписывается ушедшему тексту
+    named = [o for o in moved if o.get("text") in owners]
+    unproven = len(moved) - len(named)
+    renames = {}
+    for o in named:
+        renames[owners[o["text"]]] = renames.get(owners[o["text"]], 0) + 1
     lessons = list(cands["base"].get("lessons", []))
     lessons += [l for l in entry.get("lessons", []) if l.get("text") not in {x.get("text") for x in lessons}]
     print("\n".join([
         f"Роль {target.as_posix()}: {len(old.strip())} → {len(new)} знаков — текст кандидата «{cid}» "
         f"(файл перезаписывается).",
         f"Прежний текст роли → кандидат «{former}», статус retired" + (f", новый файл {ref}" if ref else " (уже в пуле)") + ".",
-        f"Наблюдения под именем base, сделанные прежним текстом: {len(moved)} — переименовываются в «{former}».",
+        "Наблюдения под именем base: " + ("; ".join(f"{n} переименовываются в «{name}»" for name, n in sorted(renames.items()))
+                                         or "переименовывать нечего")
+        + (f"; {unproven} без отпечатка или с неизвестным отпечатком остаются под base." if unproven else "."),
         f"Пул {POOL.as_posix()}: «{cid}» — accepted → applied; base наследует уроки кандидата ({len(lessons)}).",
         f"Таблица {Path(a.table).as_posix()}: наблюдений {len(table.get('observations', []))}."]))
     if not a.yes:
         print("Ничего не записано. Перенос: та же команда с --yes.")
         return 0
     eol = "\r\n" if b"\r\n" in target.read_bytes() else "\n"  # конец строки файла роли сохраняется
-    if ref:
-        (ROOT / ref).parent.mkdir(parents=True, exist_ok=True)
-        (ROOT / ref).write_bytes((old.strip() + "\n").replace("\n", eol).encode("utf-8"))
-    target.write_bytes((new + "\n").replace("\n", eol).encode("utf-8"))
+    for o in named:
+        o["candidate"] = owners[o["text"]]
     if former in cands:
         cands[former].update(status="retired", replaced_by=cid, retired=day)
     else:
@@ -3312,10 +3363,15 @@ def apply_candidate(a):
     cands["base"].update(lessons=lessons, origin=f"текст роли: перенесён из «{cid}» {day}")
     limits["candidates"] = cands
     pool.setdefault("roles", {})[role] = limits
-    POOL.write_text(dumps(pool), encoding="utf-8")
-    for o in moved:
-        o["candidate"] = owners.get(o.get("text"), former)
-    Path(a.table).write_text(dumps(table), encoding="utf-8")
+    # порядок записи — от того, что переживает повтор, к роли: снятый текст, таблица, пул, роль.
+    # Обрыв на любом месте завершается той же командой: пул записан, а роль нет — роль допишется
+    files = []
+    if ref:
+        (ROOT / ref).parent.mkdir(parents=True, exist_ok=True)
+        files.append((ROOT / ref, (old.strip() + "\n").replace("\n", eol).encode("utf-8")))
+    files += [(Path(a.table), dumps(table)), (POOL, dumps(pool)),
+              (target, (new + "\n").replace("\n", eol).encode("utf-8"))]
+    write_files(files)
     print(f"Перенесено: роль, пул, таблица; прежний текст — «{former}» (retired): родителем следующей "
           "итерации он не станет.")
     return 0
