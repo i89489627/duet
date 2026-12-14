@@ -1,0 +1,15 @@
+{
+ "argv": [
+  "review",
+  "--spec",
+  "duet/specs/REVIEW-RELEASE.json",
+  "--author",
+  "zcode",
+  "--critic",
+  "mcode",
+  "--artifact",
+  "C:/Users/xxx/AppData/Local/Temp/duet-release/review-material.md"
+ ],
+ "started": 1797165964.3963988,
+ "dry": false
+}
