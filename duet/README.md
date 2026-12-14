@@ -23,15 +23,15 @@
 
 ```bash
 python -m unittest discover -s tools/duet/tests -t .          # тесты, без расхода квоты
-python tools/duet/duet.py review     --spec duet/specs/T-012.json --author zcode --critic mcode --artifact duet/protocol/03-exchanges.md --root <worktree>
-python tools/duet/duet.py second     --spec duet/specs/T-012.json --question duet/specs/T-012.question.md
-python tools/duet/duet.py debate     --spec duet/specs/T-012.json --topic   duet/specs/T-012.topic.md
-python tools/duet/duet.py brainstorm --spec duet/specs/T-012.json --topic   duet/specs/T-012.topic.md --top 2
-python tools/duet/duet.py build      --spec duet/specs/T-012.json --driver zcode --task duet/specs/T-012.task.md --worktree <worktree>
-python tools/duet/duet.py handoff    --spec duet/specs/T-012.json --from zcode --to mcode
-python tools/duet/duet.py cast       --spec duet/specs/T-012.json          # оба места предлагают раскладку; согласованное вносит агент
+python tools/duet/duet.py review     --spec duet/specs/REVIEW-full.json --author zcode --critic mcode --root <worktree>
+python tools/duet/duet.py second     --spec duet/specs/D-005-second.json --question duet/specs/D-005-question.md
+python tools/duet/duet.py debate     --spec duet/specs/CAL-H7.json --topic duet/specs/CAL-H7-topic.txt
+python tools/duet/duet.py brainstorm --spec duet/specs/CAL-H7.json --topic duet/specs/CAL-H7-topic.txt --top 2
+python tools/duet/duet.py build      --spec duet/specs/CAL-build1.json --driver zcode --task путь/к/заданию.md
+python tools/duet/duet.py handoff    --spec duet/specs/CAL-H7.json --from zcode --to mcode --artifact duet/protocol/03-exchanges.md
+python tools/duet/duet.py cast       --spec duet/specs/CAL-H7.json          # оба места предлагают раскладку; согласованное вносит агент
 python tools/duet/duet.py evolve     --spec duet/specs/D-009-evolve.json   # итерация эволюции роли критика
-python tools/duet/duet.py apply      --candidate v1                      # перенос принятого кандидата в роль: без --yes — только план
+python tools/duet/duet.py apply      --candidate vN                      # перенос принятого кандидата в роль: без --yes — только план
 ```
 
 Любой обмен принимает `--dry-run`: план ходов, модели, оценка входа и кредитов без вызова мест, с предупреждением, если план выходит за бюджет. Служебные команды — `submit`, `resume`, `report`, `whatif`, `score`, `apply`, `gc` — описаны в начале `tools/duet/duet.py` и в `../AGENTS.md`.
