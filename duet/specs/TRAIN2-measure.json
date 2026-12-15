@@ -1,0 +1,36 @@
+{
+  "id": "TRAIN2-measure",
+  "goal": "Первый замер на трудном train-артефакте duet/calib/train2/metrics.py (открытый пункт D6 из D-012): снятый текст роли v0 против перенесённого в роль v1, отдельная таблица duet/calib/train2/table.json с восемью подсаженными дефектами (M1 и M2 — контрольные классы, названные уроками v1; M3–M8 — новые классы). Holdout и настоящие образцы не оплачиваются: измерены на M4 2026-12-13 и 2026-12-15. Только измеряет: вердикт в пул кандидатов не пишется (measure).",
+  "requirements": [
+    "Обмен только измеряет: кандидат ничего не применяет, вердикт в пул не записывается",
+    "Место mcode — на MiniMax-M4 (указание владельца 2026-12-13: Flash для mcode не использовать)",
+    "Сравнимы ответы одной модели: родитель и кандидат идут по очереди на одном артефакте, по одному ответу",
+    "Шаблоны объявлены в duet/calib/train2/table.json до запуска по эталону duet/calib/train2/ground-truth.md; после прогона правка шаблонов — только с пересчётом на сохранённых ответах (score --recheck)",
+    "Запускать только после ревю артефакта (REVIEW-TRAIN2) со статусом approve: при блокирующих находках ревью артефакт сначала правится"
+  ],
+  "seats": {
+    "A": "mcode",
+    "B": "mcode"
+  },
+  "seat_models": {
+    "mcode": "minimax/MiniMax-M4"
+  },
+  "role": "second-review.md",
+  "parent": "v0",
+  "candidate": "v1",
+  "scores": "duet/calib/train2/table.json",
+  "evaluate": true,
+  "measure": true,
+  "repeats": 1,
+  "holdout": 0,
+  "real": 0,
+  "feedback": "rubric",
+  "traces": 4,
+  "risk": "T1",
+  "budget": {
+    "max_calls": 2,
+    "max_tokens": 150000,
+    "max_seconds": 1500
+  },
+  "checks": []
+}
