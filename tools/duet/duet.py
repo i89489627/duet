@@ -1628,7 +1628,7 @@ def spec_problem(spec, cfg):
     unknown = sorted(set(spec) - SPEC_KEYS - SPEC_META)
     if unknown:
         problems.append("неизвестные ключи: " + ", ".join(map(repr, unknown)) + " — дирижёр их не читает"
-                        + ("; merge не нужен: в master интегрирует только человек" if "merge" in unknown else ""))
+                        + ("; merge не нужен: интеграция в master — релиз вне запуска" if "merge" in unknown else ""))
     budget = spec.get("budget")
     if budget is not None and not isinstance(budget, dict):
         problems.append("budget: объект с max_calls, max_tokens, max_seconds и окнами квот")

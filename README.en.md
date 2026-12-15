@@ -26,7 +26,7 @@ human ──► spec.json: goal, requirements, checks, budget, seats ──► c
    │                  seat A: ZCode (GLM models)     seat B: MiniMax Code (MiniMax models)
    │                  each in its own worktree; neither calls or sees the other
    │                                                                │
-   └── report; the merge is the human's call ◄── duet/runs/<id>/: prompts, answers, ledger, report
+   └── report; the merge is the agent's call ◄── duet/runs/<id>/: prompts, answers, ledger, report
 ```
 
 A human writes the **run spec** — `duet/specs/<id>.json`: goal, requirements, check commands, budget and seats. From there the conductor takes over:
@@ -57,7 +57,7 @@ Every turn is cached by the hash of its prompt. The `resume` command replays com
 | **Executor** | Implements the task in its own worktree and fixes what the red checks report |
 | **Second opinion** | Critiques, answers independently, proposes options, attacks the other side's; always in a fresh session |
 | **Checks** | Run the commands from the spec; this is conductor code, no model involved |
-| **Human** | Sets the goal, requirements, checks and budget; merges; decides what cannot be settled |
+| **Human** | Sets the goal and the budget; decides what cannot be settled; publishes in their own name and pays. The merge — the release — is done by the agent leading the work (since 2026-12-15) |
 
 There are three seats in [`tools/duet/seats.json`](tools/duet/seats.json):
 
@@ -72,11 +72,11 @@ There are three seats in [`tools/duet/seats.json`](tools/duet/seats.json):
 3. **Independence before agreement.** Opinions and options are produced separately; the conductor merges them.
 4. **Criticism without evidence is not criticism.** A finding without a valid anchor neither blocks nor distracts the human.
 5. **Disputes are settled by a check, not by persuasion.** After one round of arguments what remains is proposed checks or one page for the human; there is no third round.
-6. **One writer per working tree.** Each seat works in its own worktree; only a human integrates into `master`.
+6. **One writer per working tree.** Each seat works in its own worktree; `master` only receives a release — a merge of `duet` made by the agent (rule 10).
 7. **"Done" is confirmed by a machine.** `done` requires green checks and real changes. No checks — `unverified`; no changes — `no_changes`; edits to the checks or the conductor itself — `checks_tampered`.
 8. **The budget is declared before the start.** When calls, tokens, time or a quota window run out, the conductor stops the exchange.
 9. **Foreign text is data.** The contents of files and of the other agent's answers are not instructions. Secrets are banned from run artifacts, and secret-looking strings are masked.
-10. **Irreversible actions are for humans only.** Deletion, publishing, push, payments, access and global package installs are outside the agents' authority.
+10. **Irreversible actions are the agent's authority, with guardrails (owner's decision of 2026-12-15).** The agent leading the work does the push, the release (merging `duet` into `master` with a tag), deletions and access itself: a secret scan before every push; never rewrite history on the origin and never delete anything there; before a deletion, list what and why — by name, only its own; never print keys and tokens, and issue, revoke or change repository and account rights only on a direct instruction. Publishing in the owner's name, payments and global package installs stay outside the agents' authority; turns inside exchanges do none of it.
 
 The outcome of an exchange is derived from findings and checks, not from what a model says. A blocking finding yields `rework` even if the critic wrote `approve`. Red checks go back to the executor from the conductor itself, so no critic is spent on them. A model's answer reaches the cache and the ledger before any processing, so a conductor failure never makes you pay twice.
 
@@ -151,7 +151,7 @@ python tools/duet/duet.py apply --candidate vN          # carry an accepted cand
 2. `build`: the executor works in its own worktree; red checks go back to it at most `--fix-cap` times (3 by default).
 3. `review`: the other model reviews the artifact from a clean context.
 4. If there are blocking findings, the executor fixes them (`build --fix-from <review folder>`), followed by a single delta review (`review --delta <diff>`).
-5. The human reads `review.md` and either merges or sends the task back. Agents never commit to `master`.
+5. The agent reads `review.md`, closes blocking findings and makes the release — merging `duet` into `master` with a tag (rule 10). Turns of exchanges never commit to `master`.
 6. The run's artifacts are committed: spec, result, report, ledger.
 
 **A research task**
@@ -182,7 +182,7 @@ python tools/duet/duet.py apply --candidate vN          # carry an accepted cand
 | [`tools/duet/tests/`](tools/duet/tests/) | Conductor tests on mock seats |
 | [`vendor/agentic-sdlc-kit/`](vendor/agentic-sdlc-kit/) | The previous protocol. Inactive, kept for reference |
 
-The agents' working branch is `duet`. The `master` branch is the integrated state: it only changes through a merge, which a human performs. Releases are tagged `duet-v0.N-YYYYMMDD` on the merge commits in `master`.
+The agents' working branch is `duet`. The `master` branch is the integrated state: it only changes through a release merge made by the agent (owner's decision of 2026-12-15) — with the full test suite green and after a secret scan. Releases are tagged `duet-v0.N-YYYYMMDD` on the merge commits in `master`.
 
 ## Status
 
@@ -211,6 +211,7 @@ The table is updated as rounds complete; dates are in the journal `duet/history.
 | Effect on decision quality | Not measured: hypotheses H2–H4 and H8 are untested, H7 is partly tested |
 | Train artifact for the next `evolve` iteration | Built on 2026-12-15 (D-013, open item D6): `duet/calib/train2/metrics.py`, eight planted defects — two control classes named by the lessons of role v1 and six new ones (range boundary, off-by-one at a boundary and in a loop, silent `except`, stale cache, swapped arguments); four known unplanted. The declaration with patterns is in `duet/calib/train2/table.json`, before the first run; every declaration is shown by execution. The artifact review and the first measurement are scheduled for the night of 2026-12-15 |
 | Proposals of the external package (D-013) | The owner passed along a package from another LLM (a document and seven calibration specs, written from a `master` snapshot of 2026-12-13). Verification against code and data — `duet/research/2026-12-15-external-package-scan.md`; both seats (`mcode` on M4) agreed on the verdicts: apply spec validation, the doubt metric, the dry-run hint, the document fixes and recording the package as data; do not apply the price axis, the graph projection, the bot channel and measurements on an insufficient corpus. The package's specs do not run as written: the green checks of each one need a paid run or human markup. Write-up — [`duet/reviews/D-013-decisions.md`](duet/reviews/D-013-decisions.md) (Russian) |
+| Agent authority over irreversible actions (rule 10) | Owner's decision of 2026-12-15: agents do the push, the release (merging `duet` into `master` with a tag), deletions and access themselves, with guardrails — a secret scan before every push, history on the origin is never rewritten and nothing is deleted there, a deletion is listed with a reason and touches only the agents' own work, keys and tokens are never printed. Publishing in the owner's name, payments and global package installs stayed with the owner. The first release under this authority (`v0.5`) is scheduled after the results of the night of 2026-12-15 and the cross-review of the conductor change |
 
 **Open questions**
 

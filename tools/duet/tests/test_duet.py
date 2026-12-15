@@ -3964,7 +3964,7 @@ class SpecCheck(Base):
         self.assertEqual(duet.spec_problem([1], self.cfg), ["спецификация: объект JSON"])
 
     def test_merge_is_refused_and_the_template_does_not_carry_it(self):
-        """merge был в шаблоне, но код его не читал: в master интегрирует только человек. Молча принять
+        """merge был в шаблоне, но код его не читал: в master интеграция — релиз вне запуска. Молча принять
         такой ключ в закрытый перечень — оставить ту же дыру, которую перечень закрывает."""
         self.assertIn("'merge'", self.refuse(merge="human"))
         template = json.loads((HERE.parents[2] / "duet" / "specs" / "TEMPLATE.spec.json").read_text(encoding="utf-8"))
