@@ -3036,7 +3036,8 @@ def recheck_run(run_dir, table):
             "оценка оборвана — число ответов разное, " + "; ".join(uneven) + "; вердикт по неполной паре не ставится",
             f"по неполным ответам было бы: {status}" + (f" — {'; '.join(reasons)}" if reasons else "")]
     return {"run": run_dir.name, "role": role, "parent": parent, "candidate": cid, "grader": grader,
-            "status": status, "reasons": reasons, "doubt": doubt, "evaluation": rows, "answers": answers}
+            "status": status, "reasons": reasons, "doubt": doubt, "evaluation": rows, "answers": answers,
+            "measure": bool((read_json(run_dir / "spec.json") or {}).get("measure"))}  # замер и пересчитывается замером
 
 
 def exchange_evolve(run):
@@ -3426,6 +3427,10 @@ def recheck_command(a, table):
     if a.write:
         for obs in res["answers"]:
             save_observation(table, obs)
+        if res.get("measure"):  # запуск был замером: вердикт в пул не пишется и при пересчёте с записью
+            Path(a.table).write_text(dumps(table), encoding="utf-8")
+            print(f"наблюдения записаны в {a.table}; запуск был замером (measure) — вердикт в пул не пишется")
+            return 0
         pool, _, cands = load_pool(res["role"])
         if res["candidate"] not in cands:
             raise SystemExit(f"кандидат {res['candidate']!r} уже не в пуле: {POOL}")

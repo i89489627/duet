@@ -3843,6 +3843,11 @@ class Evolve(Base):
                                  for o in json.loads(self.table_path.read_text(encoding="utf-8"))["observations"]),
                          [("a.py", "v0"), ("a.py", "v1"), ("r.diff.md", "v0"), ("r.diff.md", "v1")])
         self.assertIn("Только замер (`measure`)", (run.dir / "evolve.md").read_text(encoding="utf-8"))
+        # пересчёт того же запуска с записью — тоже замер: наблюдения в таблице, вердикт в пуле прежний
+        with contextlib.redirect_stdout(io.StringIO()):
+            duet.main(["score", "--table", str(self.table_path), "--run", str(run.dir), "--recheck", "--write"])
+        self.assertEqual(self.pool()["v1"], {"text": self.new, "parent": "base", "status": "applied"})
+        self.assertEqual(len(json.loads(self.table_path.read_text(encoding="utf-8"))["observations"]), 4)
 
     def test_measure_needs_a_known_candidate(self):
         """Замер — про известный текст; кандидат из новой рефлексии без вердикта не остаётся."""
