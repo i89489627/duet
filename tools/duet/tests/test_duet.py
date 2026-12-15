@@ -3886,6 +3886,20 @@ class Evolve(Base):
         self.assertEqual(self.pool()["v1"], {"text": self.new, "parent": "base", "status": "applied"})
         self.assertEqual(len(json.loads(self.table_path.read_text(encoding="utf-8"))["observations"]), 4)
 
+    def test_measure_is_not_cut_short_by_the_train_gate(self):
+        """Без выигрыша на train вердикт-обмен останавливается, не оплачивая следующий набор; замеру
+        останавливаться нечего — вердикта у него нет, и названные наборы оплачиваются в любом случае."""
+        self.retired_pair()
+        self.spec.update(candidate="v1", parent="v0", holdout=0, real=1, measure=True)
+        self.steps(self.review("альфа"), self.review("альфа"),
+                   self.review("дельта", artifact="r.diff.md"), self.review("дельта", artifact="r.diff.md"))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual([(r["artifact"], r["split"]) for r in res["evaluation"]],
+                         [("a.py", "train"), ("r.diff.md", "real")])
+        self.assertEqual(len(run.calls), 4)
+        self.assertEqual(res["reasons"], ["ни на одном train-артефакте не найден новый дефект"])
+        self.assertEqual(self.pool()["v1"], {"text": self.new, "parent": "base", "status": "applied"})
+
     def test_measure_needs_a_known_candidate(self):
         """Замер — про известный текст; кандидат из новой рефлексии без вердикта не остаётся."""
         self.spec["measure"] = True

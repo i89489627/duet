@@ -59,7 +59,7 @@ python tools/duet/duet.py apply      --candidate vN                      # пе�
 | `artifact_files` | большой артефакт из многих файлов: критик читает их сам, целиком |
 | `risk` | поведение меняет только `T3` — два независимых прохода ревью со склейкой находок; `T1` и `T2` — метки тира для человека, код их не различает. Двухпроходная ветка проверена только на мок-местах: в спецификациях репозитория `T3` не встречается |
 | `criteria` | критерии оценок в штурме |
-| `role`, `evaluate`, `repeats`, `holdout`, `real`, `measure`, `feedback`, `traces`, `parent`, `candidate`, `scores` | эволюция роли критика: train, holdout и — когда назван — третий набор настоящих образцов `real`; `measure` — только замер, без вердикта в пул. Примеры — `specs/D-009-evolve.json`, `specs/REAL-measure.json`; правило — в `protocol/03-exchanges.md` |
+| `role`, `evaluate`, `repeats`, `holdout`, `real`, `measure`, `feedback`, `traces`, `parent`, `candidate`, `scores` | эволюция роли критика: train, holdout и — когда назван — третий набор настоящих образцов `real`; `measure` — только замер, без вердикта в пул, все названные наборы оцениваются до конца. Примеры — `specs/D-009-evolve.json`, `specs/REAL-measure.json`; правило — в `protocol/03-exchanges.md` |
 
 ## Место без headless-режима (сейчас — ZCode)
 

@@ -3220,7 +3220,8 @@ def exchange_evolve(run):
     spec.candidate — дооценка кандидата из пула без новой рефлексии: так перепроверяют
     решение оценщика после правки его шаблонов. spec.real — настоящие образцы третьим
     набором сверх train и holdout. spec.measure — только замер: парная оценка и наблюдения
-    в таблице, вердикт в пул не пишется (у перенесённого в роль текста он уже есть)."""
+    в таблице, вердикт в пул не пишется (у перенесённого в роль текста он уже есть), и все названные
+    наборы оцениваются: ранний выход «не принял train» на замер не действует."""
     spec = run.spec
     role = Path(str(spec.get("role") or "")).name
     if not role or not (ROLES / role).is_file():
@@ -3321,10 +3322,10 @@ def exchange_evolve(run):
                                                                      "evaluation": rows}))
             rows.append(row)
         verdict = admit(rows, cid, parent)
-        if (verdict[0] == "rejected" and not run.dry and not verdict[2]
+        if (verdict[0] == "rejected" and not run.dry and not measure and not verdict[2]
                 and not extras_only(verdict[1])):
-            break  # не принял train — holdout не оплачивается; dry-run, сомнение оценщика и вопрос
-            # о лишних находках идут до конца: человек решает, глядя на train вместе с holdout
+            break  # не принял train — holdout не оплачивается; dry-run, замер, сомнение оценщика и вопрос
+            # о лишних находках идут до конца: у замера вердикта нет, человек решает по train вместе с holdout
     status, reasons, doubt = (verdict if run.dry else
                               decide(rows, cid, parent, table, need=need_classes(table, [r["artifact"] for r in rows])))
     if not run.dry and not measure:  # замер не переписывает вердикт: у перенесённого в роль текста он уже есть
@@ -3381,7 +3382,8 @@ def evolve_note(run, result):
                              "на настоящем диффе — не приговор: их истинность решает человек."]
         if run.spec.get("measure"):
             lines += ["", "Только замер (`measure`): вердикт в пул кандидатов не записан — у дооцениваемого текста "
-                             "свой вердикт уже есть. Наблюдения — в таблице оценок."]
+                             "свой вердикт уже есть. Наблюдения — в таблице оценок. Ранний выход «не принял train» "
+                             "на замер не действует: названные наборы оцениваются до конца."]
     if result.get("reasons"):
         lines += ["", "Почему не принято:", ""] + [f"- {x}" for x in result["reasons"]]
     if any(x.startswith("оценщик не надёжен") for x in result.get("reasons", [])):
