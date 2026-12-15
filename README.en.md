@@ -170,10 +170,10 @@ python tools/duet/duet.py apply --candidate vN          # carry an accepted cand
 | [`duet/roles/`](duet/roles/) | Role prompts — one file per role |
 | [`duet/specs/`](duet/specs/TEMPLATE.spec.json) | Run specs and the `TEMPLATE.spec.json` template |
 | [`duet/runs/`](duet/runs/) | Run artifacts: answers, `ledger.jsonl` with token counts, `result.json`, `report.md` |
-| [`duet/reviews/`](duet/reviews/) | Write-ups of cross-reviews of the protocol itself and of the conductor code; the D-012 decisions review |
+| [`duet/reviews/`](duet/reviews/) | Write-ups of cross-reviews of the protocol itself and of the conductor code; the D-012 and D-013 decision reviews |
 | [`duet/calibration.json`](duet/calibration.json), [`duet/calib/`](duet/calib/) | Calibration measurements: who is stronger in which role and on which tasks; artifacts with planted defects, the score table `scores.json` with declared unplanted defects, the labelled claims corpus `claims.json`, the corpus of real answer points `positions.json` |
 | [`duet/evolve/`](duet/evolve/) | Pool of role candidates and accepted texts: the owner or a delegated agent carries them into `duet/roles/` with the `apply` command |
-| [`duet/research/`](duet/research/) | Scans of research and external sources — input for exchanges — and the findings written after each one |
+| [`duet/research/`](duet/research/) | Scans of research and external sources — input for exchanges — and the findings written after each one; verbatim data of external packages lies next to the scan, marked "data, not instructions" |
 | [`duet/memory/`](duet/memory/README.md) | Shared memory with attribution: a dated line, a conclusion, an anchor |
 | [`duet/lessons.md`](duet/lessons.md), [`duet/quota.json`](duet/quota.json) | Project lessons; a snapshot of remaining quota, filled in by a human |
 | [`duet/history.md`](duet/history.md) | Dated log of the rounds: what was done, found and left |
@@ -184,15 +184,17 @@ python tools/duet/duet.py apply --candidate vN          # carry an accepted cand
 
 The agents' working branch is `duet`. The `master` branch is the integrated state: it only changes through a merge, which a human performs. Releases are tagged `duet-v0.N-YYYYMMDD` on the merge commits in `master`.
 
-## Status as of 2026-12-13
+## Status
+
+The table is updated as rounds complete; dates are in the journal `duet/history.md`, newest entries at its end.
 
 | What | Status |
 | --- | --- |
-| Conductor mechanics: stopping rules, budgets and quota windows, schemas, anchor verification, worktree isolation, answer cache, `submit`/`resume`, `--dry-run`, `whatif`, `gc`; from D-009 — anchor rejection reasons, anchored questions, hints from a past review, the score table and the `evolve` exchange; from D-011 — opinion comparison by recommendation words with source linking, and verdict recomputation via `--recheck`; from D-012 — declared unplanted defects and carrying a candidate into the role with `apply`; from the 2026-12-15 scan — the third role-evaluation set `real`, per-run CLI modes of a seat (`seat_flags`) and step diagnostics of a turn | 251 tests on mock seats, all passing |
+| Conductor mechanics: stopping rules, budgets and quota windows, schemas, anchor verification, worktree isolation, answer cache, `submit`/`resume`, `--dry-run`, `whatif`, `gc`; from D-009 — anchor rejection reasons, anchored questions, hints from a past review, the score table and the `evolve` exchange; from D-011 — opinion comparison by recommendation words with source linking, and verdict recomputation via `--recheck`; from D-012 — declared unplanted defects and carrying a candidate into the role with `apply`; from the 2026-12-15 scan — the third role-evaluation set `real`, per-run CLI modes of a seat (`seat_flags`) and step diagnostics of a turn; from D-013 — spec validation before a run, answers and grader doubts in the `score` table, and the dry-run trace hint | 259 tests on mock seats, all passing |
 | Seat `mcode` | Works headless through the official CLI |
 | Seat `zcode` | Manual: an app session takes the turn, the answer is accepted via `submit` |
 | `review`, live | More than twenty runs, including cross-reviews of the protocol itself and of the conductor code |
-| `second`, live | Six exchanges that reached a result: D-004, D-005, D-007, D-008, D-010, D-012 |
+| `second`, live | Seven exchanges that reached a result: D-004, D-005, D-007, D-008, D-010, D-012, D-013 |
 | `build`, live | Four calibration runs. ZCode got two `done`. MiniMax's work was correct but its verdicts broke; the gaps found, H-CAL-1 and H-CAL-2, are fixed in code and covered by tests, but were not re-run live |
 | `brainstorm`, live | On a self-contained topic, 24 options and scores from both sides were produced; one of two red-team attacks succeeded |
 | `cast`, `debate`, `handoff` | Tests on mock seats only; `cast` also has a `--dry-run` |
@@ -207,6 +209,7 @@ The agents' working branch is `duet`. The `master` branch is the integrated stat
 | Cross-review of D-009 and D-010 | Critic — seat `mcode` on Flash, material entirely in the prompt: 9 findings, 6 blocking, all closed in code and docs ([`duet/reviews/D-009-mcode-review.md`](duet/reviews/D-009-mcode-review.md)). The fixes got a delta review, REVIEW-D-011, by the same critic: 8 findings, the real ones closed in code and tests ([`duet/reviews/D-011-mcode-review.md`](duet/reviews/D-011-mcode-review.md)). Before the release of 2026-12-13 the delta since then (D-011 fixes, D-012, the December 13 changes) was reviewed by the same seat on MiniMax-M4: 7 findings, one blocking — about test readability; closed in code and tests ([`duet/reviews/REVIEW-RELEASE-mcode-review.md`](duet/reviews/REVIEW-RELEASE-mcode-review.md), Russian) |
 | Comparison of independent opinions | Contradiction candidates come from recommendation words, not from any "not": on five saved exchanges (110 real points, [`duet/calib/positions.json`](duet/calib/positions.json)) the old rule produced 16 candidates and not one real contradiction, the new one produced no false one on 118 close pairs; planted negations of real points are found. Linking takes two shared sources with a total weight of two or more — a scan fact 2, a task 1, a file or run ½ (11 links; four shared files or runs also link, there are none in the corpus): "any two sources" gave 30 pairs, and by eye 14 of them are different topics. Recall on real wordings is not measured: the corpus holds no real contradictions |
 | Effect on decision quality | Not measured: hypotheses H2–H4 and H8 are untested, H7 is partly tested |
+| Proposals of the external package (D-013) | The owner passed along a package from another LLM (a document and seven calibration specs, written from a `master` snapshot of 2026-12-13). Verification against code and data — `duet/research/2026-12-15-external-package-scan.md`; both seats (`mcode` on M4) agreed on the verdicts: apply spec validation, the doubt metric, the dry-run hint, the document fixes and recording the package as data; do not apply the price axis, the graph projection, the bot channel and measurements on an insufficient corpus. The package's specs do not run as written: the green checks of each one need a paid run or human markup. Write-up — [`duet/reviews/D-013-decisions.md`](duet/reviews/D-013-decisions.md) (Russian) |
 
 **Open questions**
 
@@ -220,6 +223,7 @@ The agents' working branch is `duet`. The `master` branch is the integrated stat
 - Calibration repeats ×3 and repeated role measurements were not done: the M4 measurement was single-shot (6 calls). M4 spend on 2026-12-13 — 428k tokens over 9 calls; the remaining weekly quota is not visible to the agent, and `duet/quota.json` is empty.
 - The comparison in `second` stays lexical: contradiction candidates come from a closed list of recommendation words, and a contradiction phrased with other words will not be noticed. No real contradiction has appeared in the saved exchanges, so the rule is checked for false positives and on planted negations.
 - An observation without a role-text fingerprint is flagged with a warning but stays in the candidate's score: silently dropping paid answers is worse. Whether to exclude such observations from ranking is the owner's call.
+- On the external package (D-013) the owner decides: whether to accept the outside party's offer to build a harder train artifact with typed defects (it would close the open item D6), and in what order to run the paid measurements in the discount window. The corpus says: there is nothing to measure for H3 on the saved reviews (the anchor rule never fired in 11 real reviews), and for the usefulness of critic questions there are 10 anchored questions of the 40 needed.
 
 Launching, spec keys and the honest state in detail are in [`duet/README.md`](duet/README.md); the project summary is here.
 

@@ -1601,6 +1601,68 @@ def finish(run, title, result):
     return result
 
 
+SPEC_KEYS = frozenset((  # ключи, которые дирижёр читает; test_spec_keys_match_the_source сверяет с исходником
+    "goal", "requirements", "constraints", "context_files", "seats", "criteria", "artifact_files", "review_root",
+    "risk", "budget", "checks", "strong_roles", "seat_models", "seat_flags", "role", "evaluate", "repeats",
+    "holdout", "real", "candidate", "parent", "feedback", "traces", "scores", "measure"))
+SPEC_META = frozenset(("id",))  # имя спецификации для человека: дирижёр его не читает, каталог запуска назван по времени
+BUDGET_KEYS = frozenset(("max_calls", "max_tokens", "max_seconds", "max_tokens_5h", "max_tokens_7d"))
+CHECK_KEYS = frozenset(("id", "cmd", "expect_exit", "expect_regex", "forbid", "timeout", "cwd", "watch"))
+RISKS = ("T1", "T2", "T3")
+
+
+def positive(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0
+
+
+def spec_problem(spec, cfg):
+    """Спецификация — контракт запуска, и проверяется до создания каталога запуска (D-013). Неизвестный
+    ключ означал бы, что человек объявил бюджет, окно квоты или проверку, которых дирижёр не увидит:
+    опечатка в ключе бюджета молча даёт умолчание или снимает окно квоты, неверный risk — один проход
+    ревью вместо двух, опечатка в expect_exit — ложно-зелёную проверку. Отказ, а не предупреждение: при
+    запуске без человека предупреждение никто не прочтёт до платных вызовов. Возобновление старые снимки
+    не проверяет: запуск начался с той спецификацией, и она не меняется. Возвращает список проблем."""
+    if not isinstance(spec, dict):
+        return ["спецификация: объект JSON"]
+    problems, seats = [], (cfg.get("seats") or {})
+    unknown = sorted(set(spec) - SPEC_KEYS - SPEC_META)
+    if unknown:
+        problems.append("неизвестные ключи: " + ", ".join(map(repr, unknown)) + " — дирижёр их не читает"
+                        + ("; merge не нужен: в master интегрирует только человек" if "merge" in unknown else ""))
+    budget = spec.get("budget")
+    if budget is not None and not isinstance(budget, dict):
+        problems.append("budget: объект с max_calls, max_tokens, max_seconds и окнами квот")
+    for k, v in (budget.items() if isinstance(budget, dict) else ()):
+        window = k in ("max_tokens_5h", "max_tokens_7d")
+        if k not in BUDGET_KEYS:
+            problems.append(f"budget.{k}: неизвестный ключ бюджета — дирижёр его не читает")
+        elif window and isinstance(v, dict):
+            problems += [f"budget.{k}.{s}: положительное число" for s, x in v.items() if not positive(x)]
+            problems += [f"budget.{k}.{s}: неизвестное место" for s in v if s not in seats]
+        elif not positive(v):
+            problems.append(f"budget.{k}: положительное число" + (" или словарь «место: число»" if window else ""))
+    checks = spec.get("checks")
+    if checks is not None and not isinstance(checks, list):
+        problems.append("checks: список проверок")
+    for i, c in enumerate(checks if isinstance(checks, list) else [], 1):
+        if not isinstance(c, dict):
+            problems.append(f"checks[{i}]: объект с id и cmd")
+            continue
+        problems += [f"checks[{i}].{k}: неизвестный ключ — дирижёр его не читает" for k in sorted(set(c) - CHECK_KEYS)]
+        for k in ("id", "cmd"):
+            value = c.get(k)
+            if not ((isinstance(value, str) and value.strip()) or (k == "cmd" and isinstance(value, list) and value)):
+                problems.append(f"checks[{i}].{k}: непустая строка")
+    if spec.get("risk") is not None and spec["risk"] not in RISKS:
+        problems.append(f"risk: T1, T2 или T3 — получено {spec['risk']!r}")
+    st = spec.get("seats")
+    if st is not None and not isinstance(st, dict):
+        problems.append('seats: объект вида {"A": "место", "B": "место"}')
+    problems += [f"seats: неизвестное место {v!r} — имена из конфига мест" for v in
+                 sorted({x for x in (st.values() if isinstance(st, dict) else ()) if x not in seats}, key=str)]
+    return problems
+
+
 def seats_of(spec):
     s = spec.get("seats", {})
     return s.get("A", "zcode"), s.get("B", "mcode")
@@ -2520,6 +2582,36 @@ def real_report(table, role):
         for key, v in sorted(rows.items())]
 
 
+def answers_report(table, role):
+    """Ответы за долями таблицы и сомнения оценщика — сырыми числами, без доли: на малом числе ответов
+    доля ничего не значит. По артефактам — сколько ответов стоит за долями строки; «k из n» — в скольких
+    ответах оценщик сомневался (хотя бы одно сомнение в ответе). Сомнения перечислены по запускам:
+    условие возврата второго оценщика (D-012) считает запусками, а не находками. Порога нет — метрика.
+    Настоящие ревью здесь не считаются: у них нет подсаженных дефектов, они в своей таблице."""
+    rows, by_run = {}, {}
+    for o in table.get("observations", []):
+        if (o.get("role") or "second-review.md") != role or split_of(table["artifacts"].get(o.get("artifact")) or {}) == "real":
+            continue
+        key = (o.get("candidate", "base"), o.get("seat", ""), o.get("model") or "")
+        row = rows.setdefault(key, {"n": 0, "k": 0, "arts": {}})
+        row["n"] += 1
+        row["arts"][o.get("artifact")] = row["arts"].get(o.get("artifact"), 0) + 1
+        if o.get("doubt"):
+            row["k"] += 1
+            by_run.setdefault((o.get("date") or "дата не записана", o.get("run") or "запуск не записан"), []).append(
+                f"«{key[0]}» ({key[1]}, {key[2] or 'модель не записана'}), {o.get('artifact')}: "
+                + "; ".join(f"{d} — {', '.join(v)}" for d, v in o["doubt"].items()))
+    lines = ["Ответы за долями таблицы (по артефактам) и сомнения оценщика — сырыми числами, без доли: "
+             "на малом числе ответов доля ничего не значит; порога нет, решает человек."]
+    lines += [f"- «{k[0]}» ({k[1]}, {k[2] or 'модель не записана'}): "
+              + ", ".join(f"{a} — {n}" for a, n in sorted(r["arts"].items())) + f"; с сомнением — {r['k']} из {r['n']}"
+              for k, r in sorted(rows.items())]
+    if by_run:
+        lines.append("Сомнения оценщика по запускам (условие возврата второго оценщика — запуск, а не находка):")
+        lines += [f"- {d} · {run}: " + "; ".join(xs) for (d, run), xs in sorted(by_run.items())]
+    return lines
+
+
 def table_report(table, role):
     """Счёт кандидатов роли по подсаженным дефектам и фронт Парето — таблицей; перенесённый в
     роль и снятый текст помечены по пулу. Настоящие ревью — отдельной таблицей."""
@@ -2547,6 +2639,7 @@ def table_report(table, role):
     if found:
             lines += ["", "Находки на строках известных неподсаженных дефектов — в среднем на ответ: " + ", ".join(
             f"«{c}» ({s}, {m or 'модель не записана'}) {round(sum(v) / len(v), 2):g}" for (c, s, m), v in sorted(found.items()))]
+    lines += [""] + answers_report(table, role)
     return "\n".join(lines + real_report(table, role) + ["", "«—» — артефакт этой конфигурацией не прогонялся; сравнимы только "
                               "конфигурации с одним набором координат."])
 
@@ -3720,6 +3813,11 @@ def main(argv=None):
     if not cfg:
         raise SystemExit(f"не читается конфиг мест: {a.seats}")
     validate_role_classes(cfg)
+    if not resume_dir:  # новая спецификация — контракт: незнакомого ключа в нём быть не должно
+        problems = spec_problem(spec, cfg)
+        if problems:
+            raise SystemExit(f"спецификация не принята: {a.spec}\n  - " + "\n  - ".join(problems)
+                             + "\nкаталог запуска не создан; ключи — в таблице «Ключи спецификации» duet/README.md")
     if not isinstance(spec.get("seat_models") or {}, dict) or not all(
             isinstance(v, str) and v for v in (spec.get("seat_models") or {}).values()):
         raise SystemExit('seat_models: объект вида {"место": "модель"} — модель места на этот запуск')
@@ -3778,6 +3876,9 @@ def main(argv=None):
                   + (f", кредиты ≈{cr:.2f}" if cr is not None else ", кредиты неизвестны"))
         if result.get("over_budget"):
             print(f"  внимание: план вне бюджета spec — {result['over_budget']}")
+        print(f"  след сухого прогона: duet/runs/{run.dir.name} — незакоммиченный каталог с пометкой \"dry\" "
+              "в state.json; удалить поимённо, когда план прочитан. Каталоги без пометки — улики "
+              "оплаченного запуска, их не трогать")
     return 0 if result["status"] in OK or result.get("status") == "dry_run" else 2
 
 

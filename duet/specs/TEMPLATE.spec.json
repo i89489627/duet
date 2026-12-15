@@ -17,6 +17,5 @@
   "checks": [
     {"id": "tests", "cmd": "python -m unittest discover -s tools/duet/tests -t .", "expect_exit": 0, "timeout": 300}
   ],
-  "criteria": ["ценность", "осуществимость", "риск"],
-  "merge": "human"
+  "criteria": ["ценность", "осуществимость", "риск"]
 }

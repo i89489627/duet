@@ -1595,6 +1595,23 @@ class DryRun(Base):
         self.assertFalse((run_dir / "ledger.jsonl").exists())
         self.assertEqual(list((run_dir / "outputs").iterdir()), [])
 
+    def test_trace_hint_only_in_dry_run(self):
+        """D-013: сухой прогон оставляет незакоммиченный каталог и говорит об этом; настоящий запуск
+        подсказку не печатает — иначе её прочитали бы как разрешение удалить каталог оплаченного запуска."""
+        spec, cfg, q = self.files()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q, "--dry-run"])
+        self.assertEqual(rc, 0)
+        self.assertIn("след сухого прогона: duet/runs/", buf.getvalue())
+        self.assertIn('пометкой "dry" в state.json; удалить поимённо', buf.getvalue())
+        self.steps(J(PA), J(PB))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q])
+        self.assertEqual(rc, 0)
+        self.assertNotIn("след сухого прогона", buf.getvalue())
+
 
 class Credits(Base):
     """credits_for: множители, промо-дата, окно вне пика; whatif пересчитывает журнал по политике."""
@@ -2522,6 +2539,26 @@ class Scores(Base):
             self.assertIn("| A | m | v1 |", report)
             self.assertNotIn(" — в роли", report)
             self.assertNotIn(" — снят", report)
+
+    def test_table_report_counts_answers_and_doubts_by_run(self):
+        """D-013: за долями таблицы видно, сколько ответов за ними стоит; сомнения оценщика сосчитаны
+        по ответам (ответ с двумя сомнениями — один) и перечислены по запускам — условие возврата
+        второго оценщика считает запусками. Доля не печатается: на малом n она ничего не значит."""
+        for run_id, doubt in (("r1", None), ("r2", {"D1": ["находка 1 (a.py:3)"], "D2": ["находка 2 (a.py:3)"]}), ("r3", None)):
+            self.observe("v1", "A", "a.py", ["D1"])
+            self.table["observations"][-1].update({"run": run_id, "date": "2026-12-12", **({"doubt": doubt} if doubt else {})})
+        self.observe("v1", "A", "h.py", ["H1"])
+        self.observe("v0", "A", "a.py", ["D1", "D2"])
+        self.observe("v0", "A", "a.py", ["D1"])
+        self.table["artifacts"]["r.md"] = {"path": "duet/calib/real/r.md", "split": "real", "planted": ["K1"],
+                                           "known": ["K1"], "criteria": {"K1": "про настоящее"}, "match": {"K1": ["настоящее"]}}
+        self.observe("v1", "A", "r.md", ["K1"])
+        lines = duet.answers_report(self.table, "second-review.md")
+        self.assertIn("- «v1» (A, m): a.py — 3, h.py — 1; с сомнением — 1 из 4", lines)  # r.md — настоящий образец, не в счёт
+        self.assertIn("- «v0» (A, m): a.py — 2; с сомнением — 0 из 2", lines)
+        self.assertIn("- 2026-12-12 · r2: «v1» (A, m), a.py: D1 — находка 1 (a.py:3); D2 — находка 2 (a.py:3)", lines)
+        self.assertFalse(any("%" in x for x in lines))
+        self.assertIn(lines[0], duet.table_report(self.table, "second-review.md"))
 
     def test_table_rejects_a_broken_unplanted_declaration(self):
         """Объявление без строк, со строкой вне файла или с именем подсаженного — не читается: иначе
@@ -3891,6 +3928,85 @@ class Evolve(Base):
         self.assertIn('"id": "tests"', real)
         self.assertNotIn("- Дифф хода", planted)
         self.assertIn("проверки не заданы", planted)
+
+
+class SpecCheck(Base):
+    """Спецификация проверяется до запуска и до создания каталога (D-013): неизвестный ключ, опечатка
+    в ключе бюджета, неверный risk, неизвестное место, пустая команда — отказ с именем ключа."""
+
+    def refuse(self, dry=False, **change):
+        spec, cfg, q = self.files()
+        broken = json.loads(json.dumps(self.spec))
+        for k, v in change.items():
+            if v is None:
+                broken.pop(k, None)
+            else:
+                broken[k] = v
+        Path(spec).write_text(json.dumps(broken), encoding="utf-8")
+        before = sorted(p.name for p in self.runs.iterdir())
+        argv = ["second", "--spec", spec, "--seats", cfg, "--question", q] + (["--dry-run"] if dry else [])
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            duet.main(argv)
+        self.assertEqual(sorted(p.name for p in self.runs.iterdir()), before)  # каталог запуска не создан
+        return str(cm.exception.code)
+
+    def test_unknown_key_budget_typo_risk_seat_and_checks_are_refused(self):
+        self.assertIn("'seat_model'", self.refuse(seat_model={"A": "m"}))
+        self.assertIn("budget.max_token: неизвестный ключ бюджета", self.refuse(budget={"max_token": 5}))
+        self.assertIn("budget.max_calls: положительное число", self.refuse(budget={"max_calls": 0}))
+        self.assertIn("budget.max_tokens_7d.nope: неизвестное место", self.refuse(budget={"max_tokens_7d": {"nope": 5}}))
+        self.assertIn("risk: T1, T2 или T3 — получено 'T9'", self.refuse(risk="T9"))
+        self.assertIn("seats: неизвестное место 'nope'", self.refuse(seats={"A": "nope", "B": "B"}))
+        self.assertIn("checks[1].cmd: непустая строка", self.refuse(checks=[{"id": "t", "cmd": " "}]))
+        self.assertIn("checks[2].expect_exitt: неизвестный ключ", self.refuse(
+            checks=[{"id": "t", "cmd": "true"}, {"id": "u", "cmd": "true", "expect_exitt": 1}]))
+        self.assertEqual(duet.spec_problem({"goal": "ok"}, self.cfg), [])  # без budget, checks и risk — умолчания
+        self.assertEqual(duet.spec_problem([1], self.cfg), ["спецификация: объект JSON"])
+
+    def test_merge_is_refused_and_the_template_does_not_carry_it(self):
+        """merge был в шаблоне, но код его не читал: в master интегрирует только человек. Молча принять
+        такой ключ в закрытый перечень — оставить ту же дыру, которую перечень закрывает."""
+        self.assertIn("'merge'", self.refuse(merge="human"))
+        template = json.loads((HERE.parents[2] / "duet" / "specs" / "TEMPLATE.spec.json").read_text(encoding="utf-8"))
+        self.assertNotIn("merge", template)
+
+    def test_dry_run_refuses_the_same_way(self):
+        self.assertIn("budget.max_token", self.refuse(True, budget={"max_token": 5}))
+        self.assertEqual(list(self.runs.iterdir()), [])
+
+    def test_resume_does_not_recheck_the_saved_spec(self):
+        """Запуск начался со своей спецификацией и возобновляется с ней же: проверка — только для новых."""
+        spec, cfg, q = self.files()
+        self.steps(J(PA), J(PB))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q]), 0)
+        run_dir = sorted(self.runs.iterdir())[-1]
+        saved = json.loads((run_dir / "spec.json").read_text(encoding="utf-8"))
+        saved["merge"] = "human"
+        (run_dir / "spec.json").write_text(json.dumps(saved), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            self.assertEqual(duet.main(["resume", "--run", str(run_dir)]), 0)
+        self.assertIn("Статус: done", buf.getvalue())
+
+    def test_repository_specs_pass_including_tonight_paid_ones(self):
+        """Ложный отказ стоил бы платного окна: каждая спецификация репозитория проходит проверку."""
+        cfg = json.loads((HERE.parent / "seats.json").read_text(encoding="utf-8"))
+        names = sorted(p.name for p in (HERE.parents[2] / "duet" / "specs").glob("*.json"))
+        self.assertTrue({"REAL-measure.json", "CAL-ptc.json", "CAL-ptc-off.json"} <= set(names))
+        for name in names:
+            with self.subTest(spec=name):
+                spec = json.loads((HERE.parents[2] / "duet" / "specs" / name).read_text(encoding="utf-8"))
+                self.assertEqual(duet.spec_problem(spec, cfg), [])
+
+    def test_spec_keys_match_the_source(self):
+        """Закрытый перечень — не второй источник истины: тест выводит читаемые ключи из исходника
+        дирижёра. Новый spec.get("ключ") без записи в перечень отклонял бы валидную спецификацию."""
+        src = (HERE.parent / "duet.py").read_text(encoding="utf-8")
+        read = set(re.findall(r"""\bspec(?:\.get\(\s*|[\['])["']([a-z_0-9]+)["']""", src))
+        loop = re.search(r"for key, title in \(\((.+?)\)\):", src)  # требования и ограничения читаются в цикле
+        read |= set(re.findall(r"""["']([a-z_]+)["']""", loop.group(1)))
+        self.assertEqual(duet.SPEC_KEYS, frozenset(read))
+        self.assertEqual(duet.SPEC_META, frozenset(("id",)))
 
 
 if __name__ == "__main__":
