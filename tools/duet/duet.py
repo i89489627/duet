@@ -28,7 +28,9 @@
               таблица оценок: счёт кандидатов роли по подсаженным дефектам и фронт Парето;
               настоящие ревью (сплит real) — отдельной таблицей
   score       --run DIR --recheck [--write]  вердикт запуска evolve на сохранённых ответах, без вызовов
-  gc          [--yes] [--purge]          уборка worktree/веток завершённых запусков (владелец)
+  gc          [--yes] [--purge]          уборка worktree/веток завершённых запусков
+  secrets     [--staged | --range A..B]  охрана секрета: похожие на токены и ключи строки в индексе
+                                        или в коммитах — маскировщиком, без значений
 
 Режимы CLI места на один запуск — spec.seat_flags (плейсхолдер {flags} команды места);
 ключ diagnostics в конфиге места — пошаговая диагностика хода (--diagnostics-dir) и её
@@ -523,13 +525,17 @@ def normalize_questions(questions, root=None, check_ids=None):
     return out
 
 
-SECRET_RE = re.compile("|".join([
+SECRET_PATTERNS = [
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
-    r"\b(?:sk|ghp|gho|glpat-|AKIA|AIza|HF_|xox[bap])[A-Za-z0-9_\-]{16,}",
+    r"\b(?:sk[_-]|ghp_|gho_|ghs_|ghr_|ghu_|github_pat_|glpat-|AKIA|AIza|HF_|xox[baprs]-)[A-Za-z0-9_\-]{16,}",
     r"\b\d{8,10}:[A-Za-z0-9_\-]{35}\b",
     r"\beyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}",
-    r"(?i:\b(api[_-]?key|token|password|secret|authorization)\b\s*[:=]\s*['\"]?[A-Za-z0-9_\-./+=]{16,})",
-]))
+    r"(?:(?i:\b(?:api[_-]?key|token|password|secret|authorization)\b)"
+    r"|\b[A-Z0-9]+(?:_[A-Z0-9]+)*_(?:API_?KEY|TOKEN|PASSWORD|PASSWD|SECRET|AUTH|ACCESS_KEY|PRIVATE_KEY))"
+    r"\s*[:=]\s*['\"]?[A-Za-z0-9_\-./+=]{16,}",
+    r"\b[a-z][a-z0-9+.\-]*://[^\s/:@'\"]{1,64}:[^\s/:@'\"]{8,}@",
+]
+SECRET_RE = re.compile("|".join(SECRET_PATTERNS))
 
 
 def scrub(text):
@@ -540,6 +546,69 @@ def scrub(text):
     elif not isinstance(text, str):
         text = json.dumps(text, ensure_ascii=False)
     return SECRET_RE.subn("<masked>", text)
+
+
+def secret_hits(text):
+    """Где маскировщик нашёл похожее на секрет: [(номер строки, номер формы)] — без самих значений:
+    отчёт охраны не должен становиться утечкой."""
+    return [(text.count("\n", 0, m.start()) + 1,
+             next(i for i, p in enumerate(SECRET_PATTERNS) if re.search(p, m.group(0))))
+            for m in SECRET_RE.finditer(text)]
+
+
+SECRET_FORMS = ("закрытый ключ", "токен известного вида", "бот Telegram", "JWT",
+                "имя ключа, токена или пароля со значением", "адрес со встроенным паролем")
+
+
+def scan_secrets(repo, mode, base=None, tip="HEAD"):
+    """Охрана секрета (указание владельца 2026-12-15: токены, ключи и секреты не попадают
+    в репозиторий): файлы пропускаются через маскировщик, значения не печатаются.
+    mode: tree — отслеживаемые файлы рабочего дерева; staged — индекс, то, что уйдёт в коммит;
+    range — файлы, добавленные или изменённые в base..tip (без base — все файлы коммита tip).
+    Возвращает (число просмотренных файлов, [(путь, [(строка, форма)])])."""
+    repo = Path(repo)
+
+    if mode == "tree":
+        names = git_bytes("ls-files", "-z", cwd=repo)
+
+        def read(name):
+            return (repo / name).read_bytes() if (repo / name).is_file() else None
+    elif mode == "staged":
+        names = git_bytes("diff", "--name-only", "--diff-filter=AM", "--cached", "-z", cwd=repo)
+        if names is None:  # первый коммит: HEAD ещё нет, в индексе весь репозиторий
+            names = git_bytes("ls-files", "-z", cwd=repo)
+
+        def read(name):
+            return git_bytes("show", f":{name}", cwd=repo)
+    else:
+        names = (git_bytes("ls-tree", "-r", "--name-only", "-z", tip, cwd=repo) if base is None
+                 else git_bytes("diff", "--name-only", "--diff-filter=AM", "-z", f"{base}..{tip}", cwd=repo))
+
+        def read(name):
+            return git_bytes("show", f"{tip}:{name}", cwd=repo)
+    found, count = [], 0
+    for name in filter(None, (names or b"").decode("utf-8", errors="replace").split("\0")):
+        raw = read(name)
+        if raw is None:
+            continue
+        count += 1
+        hits = secret_hits(raw.decode("utf-8", errors="replace"))
+        if hits:
+            found.append((name, hits))
+    return count, found
+
+
+def secrets_report(repo, mode, base=None, tip="HEAD"):
+    """Пути, строки и формы совпадений — не значения; код выхода 1, когда найдено."""
+    count, found = scan_secrets(repo, mode, base, tip)
+    for name, hits in found:
+        print(name + ": " + ", ".join(f"строка {line} — {SECRET_FORMS[form]}" for line, form in hits))
+    if found:
+        print(f"похожее на секрет: {sum(len(h) for _, h in found)} совпадений в {len(found)} файлах "
+              f"из {count}; значения не печатаются")
+        return 1
+    print(f"секретов не найдено: файлов просмотрено {count}")
+    return 0
 
 
 def expand(argv, mapping):
@@ -858,6 +927,16 @@ def git_out(*args, cwd):
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout.strip() if r.returncode == 0 else None
+
+
+def git_bytes(*args, cwd):
+    """stdout git-команды в байтах или None, если git не ответил: содержимое файла уходит
+    маскировщику без перекодировки; хуки читают индекс и коммиты только так."""
+    try:
+        r = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
 
 
 def git_changed(root, ignore_runs=False):
@@ -3734,7 +3813,7 @@ def build_parser():
     p.add_argument("--recheck", action="store_true",
                    help="с --run <запуск evolve>: вердикт приёма на сохранённых ответах сегодняшними шаблонами, "
                         "без вызовов; с --write записывается кандидату в пул")
-    p = sub.add_parser("gc", help="уборка следов завершённых запусков (владелец): worktree-каталоги и ветки duet-run-*")
+    p = sub.add_parser("gc", help="уборка следов завершённых запусков: worktree-каталоги и ветки duet-run-*")
     p.add_argument("--yes", action="store_true", help="удалить (без флага — только показать кандидатов)")
     p.add_argument("--purge", action="store_true", help="удалить и каталоги duet/runs (улики обмена)")
     p = sub.add_parser("apply", help="перенос кандидата, принятого кодом, в роль (шаг владельца или его "
@@ -3743,6 +3822,10 @@ def build_parser():
     p.add_argument("--role", default="second-review.md", help="роль в duet/roles/, которую перезаписывают")
     p.add_argument("--table", default=str(SCORES), help="таблица оценок (JSON)")
     p.add_argument("--yes", action="store_true", help="записать (без флага — только показать, что изменится)")
+    p = sub.add_parser("secrets", help="охрана секрета: файлы репозитория маскировщиком дирижёра, без значений")
+    p.add_argument("--staged", action="store_true", help="индекс: то, что уйдёт в коммит (хук pre-commit)")
+    p.add_argument("--range", help="A..B: файлы, добавленные или изменённые в коммитах (хук pre-push); "
+                                   "один хеш — все файлы коммита")
     p = sub.add_parser("whatif", help="пересчёт стоимости прошедшего запуска при другой раскладке моделей")
     p.add_argument("--run", required=True)
     p.add_argument("--policy", help='JSON {"место": "модель"}, например {"zcode": "glm-5.3-flash"}')
@@ -3795,6 +3878,14 @@ def main(argv=None):
     if a.cmd == "apply":
         return apply_candidate(a)
 
+    if a.cmd == "secrets":
+        repo = git_out("rev-parse", "--show-toplevel", cwd=Path.cwd()) or ROOT
+        if a.staged:
+            return secrets_report(repo, "staged")
+        if not a.range:
+            raise SystemExit("secrets: нужен --staged (индекс) или --range A..B (коммиты)")
+        base, _, tip = a.range.partition("..") if ".." in a.range else ("", "", a.range)  # один хеш — весь коммит
+        return secrets_report(repo, "range", base or None, tip or "HEAD")
     resume_dir = None
     if a.cmd == "resume":
         resume_dir = Path(a.run)
