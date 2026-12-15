@@ -125,6 +125,8 @@ class Unplanted(unittest.TestCase):
 
     def test_declarations_match_the_code_and_each_has_a_proof(self):
         for art, rule in self.table()["artifacts"].items():
+            if rule.get("split") == "real":
+                continue  # в настоящем образце нет подсаженных, а с ними и unplanted; его сверяет test_real_samples
             declared = rule.get("unplanted") or {}
             with self.subTest(artifact=art):
                 self.assertEqual(sorted(declared), sorted(PROOFS[art]), "объявлено ровно то, что доказано, и наоборот")

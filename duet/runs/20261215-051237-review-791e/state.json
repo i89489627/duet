@@ -1,0 +1,15 @@
+{
+ "argv": [
+  "review",
+  "--spec",
+  "duet/specs/SMOKE-diag.json",
+  "--author",
+  "zcode",
+  "--critic",
+  "mcode",
+  "--artifact",
+  "duet/calib/h6/rotate-reports.sh"
+ ],
+ "started": 1797300757.2843814,
+ "dry": false
+}

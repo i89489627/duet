@@ -975,7 +975,7 @@ class Profile(Base):
         for name, seat in cfg["seats"].items():
             mapping = {"cwd": "C:/wt", "prompt_file": "C:/p.md", "schema": "C:/s.json", "max_steps": "4",
                        "timeout": "60s", "model": ["--model", "m"], "session": ["--session", "s"],
-                       "advisor": seat.get("advisor") or "off", "ctxmode": "standard"}
+                       "advisor": seat.get("advisor") or "off", "ctxmode": "standard", "flags": [], "diag": []}
             for key in ("cmd", "cmd_read", "cmd_write"):
                 for arg in seat.get(key) or []:
                     for ph in re.findall(r"\{(\w+)\}", arg):  # неизвестный плейсхолдер expand молча выбрасывает
@@ -1503,6 +1503,22 @@ class SeatArgv(Base):
         self.assertEqual(lw[lw.index("--mode") + 1], "lightweight")
         self.assertNotIn("--mode", st)
         self.assertIn("--advisor", st)  # на second-review advisor остаётся
+
+    def test_real_mcode_template_flags_and_diag(self):
+        """Реальный шаблон mcode: плейсхолдеры {flags} и {diag} есть в обеих командах; без флагов
+        и диагностики ничего не подставляется, с ними аргументы доходят до команды."""
+        cfg = json.loads((HERE.parent / "seats.json").read_text(encoding="utf-8"))
+        self.assertTrue(cfg["seats"]["mcode"].get("diagnostics"))  # место хранит пошаговую диагностику хода
+        for cmd in (cfg["seats"]["mcode"]["cmd_read"], cfg["seats"]["mcode"]["cmd_write"]):
+            self.assertEqual((cmd.count("{flags}"), cmd.count("{diag}")), (1, 1))
+            base = {"cwd": "C:/wt", "prompt_file": "C:/p.md", "schema": "C:/s.json", "max_steps": "4",
+                    "timeout": "60s", "model": ["--model", "m"], "session": [], "advisor": "off",
+                    "ctxmode": [], "flags": [], "diag": []}
+            plain = duet.expand(cmd, base)
+            self.assertNotIn("--no-ptc", plain)
+            self.assertNotIn("--diagnostics-dir", plain)
+            on = duet.expand(cmd, dict(base, flags=["--no-ptc"], diag=["--diagnostics-dir", "C:/wt/d"]))
+            self.assertEqual((on.count("--no-ptc"), on[on.index("--diagnostics-dir") + 1]), (1, "C:/wt/d"))
 
     def test_seat_overhead_depends_on_mode(self):
         """Оценка входа механической роли в lightweight ниже, чем у той же роли без него (D-006, F3-IV)."""
@@ -2363,6 +2379,75 @@ class CallOverrides(Base):
         self.assertIn("seat_models", str(cm.exception))
 
 
+class SeatFlags(Base):
+    """A/B режимов места: spec.seat_flags подставляется в плейсхолдер {flags}, входит в подпись ответа
+    и пишется в журнал; пошаговая диагностика хода — в свой каталог на ход, если месту она включена."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg["seats"]["A"]["cmd"] = [sys.executable, str(MOCK), "{flags}", "{diag}"]
+        self.steps(J(OK), J(OK))
+
+    def call(self, **extra):
+        run = duet.Run({**self.spec, **extra}, self.cfg, "test")
+        return run, run.call("A", "second-review.md", "задание", [], duet.SCHEMA_REVIEW)
+
+    @staticmethod
+    def sig(run):
+        stem = Path(run.calls[-1]["prompt"]).stem
+        return json.loads((run.dir / "outputs" / f"{stem}.json").read_text(encoding="utf-8"))["sig"]
+
+    def test_flags_reach_the_ledger_and_split_the_answer_signature(self):
+        flagged, out = self.call(seat_flags={"A": ["--no-ptc", "--effort", "low"]})
+        plain, _ = self.call()
+        self.assertEqual(out["verdict"], "approve")
+        self.assertEqual(flagged.calls[-1]["seat_flags"], ["--no-ptc", "--effort", "low"])
+        self.assertNotIn("seat_flags", plain.calls[-1])
+        self.assertEqual((flagged.dir / "prompts" / flagged.calls[-1]["prompt"]).read_text(encoding="utf-8"),
+                         (plain.dir / "prompts" / plain.calls[-1]["prompt"]).read_text(encoding="utf-8"))
+        self.assertNotEqual(self.sig(flagged), self.sig(plain))  # промпт тот же, опыт другой: кэш не подставит
+
+    def test_flags_need_a_placeholder_in_the_seat_command(self):
+        """Флаг, который месту некуда подставить, — известное состояние, а не молчаливый A/B без различия."""
+        self.cfg["seats"]["A"]["cmd"] = [sys.executable, str(MOCK)]
+        self.spec["seat_flags"] = {"A": ["--no-ptc"]}
+        run = duet.Run(self.spec, self.cfg, "test")
+        with self.assertRaises(SystemExit) as cm:
+            run.call("A", "second-review.md", "задание", [], duet.SCHEMA_REVIEW)
+        self.assertIn("seat_flags", str(cm.exception))
+        self.assertFalse(Path(str(self.plan) + ".idx").exists())  # место не вызывалось
+
+    def test_bad_seat_flags_is_known_state(self):
+        for bad in ("--no-ptc", ["--no-ptc"], {"A": "x"}, {"A": ["a b"]}, {"A": [""]}, {"A": [1]}):
+            spec, cfg, q = self.files()
+            self.spec["seat_flags"] = bad
+            Path(spec).write_text(json.dumps(self.spec), encoding="utf-8")
+            with self.assertRaises(SystemExit) as cm, contextlib.redirect_stdout(io.StringIO()):
+                duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q])
+            self.assertIn("seat_flags", str(cm.exception), bad)
+
+    def test_diagnostics_directory_per_turn(self):
+        """Формат — CLI MiniMax Code 0.8.5 (замер 2026-12-15): шаги модели, вызовы инструментов,
+        события по видам с именами инструментов, длительность. Незнакомый формат ходу не мешает."""
+        self.cfg["seats"]["A"]["diagnostics"] = True
+        run, _ = self.call()
+        rec = run.calls[-1]
+        got = dict(rec["diagnostics"])
+        self.assertGreater(got.pop("bytes"), 0)
+        self.assertEqual(got, {"dir": "diagnostics/001-A-second-review", "files": 3, "model_steps": 2, "tool_calls": 1,
+                               "complete": True, "seconds": 1.5,
+                               "events": {"model_phase_started": 1, "tool_called": 1}, "tools": {"read": 1}})
+        self.assertTrue((run.dir / "diagnostics" / "001-A-second-review" / "progress.jsonl").is_file())
+        odd = run.dir / "diagnostics" / "odd"  # другой версии CLI: сводятся каталог и размер, остальное не выдумывается
+        odd.mkdir()
+        (odd / "steps.json").write_bytes(b"[]\n")
+        self.assertEqual(sorted(duet.diag_summary(odd, run.dir)), ["bytes", "dir", "files"])
+        self.cfg["seats"]["A"]["diagnostics"] = False
+        off, _ = self.call()
+        self.assertNotIn("diagnostics", off.calls[-1])  # месту диагностика не включена — каталога и записи нет
+        self.assertFalse((off.dir / "diagnostics").exists())
+
+
 class Scores(Base):
     """Оценка роли критика кодом: счёт вектором по подсаженным дефектам, фронт Парето (D-008, GEPA)."""
 
@@ -2583,8 +2668,9 @@ class Scores(Base):
         repo = HERE.parents[2]  # пул и роль читают из репозитория
         pool = json.loads((repo / "duet" / "evolve" / "pool.json").read_text(encoding="utf-8"))["roles"]["second-review.md"]["candidates"]
         current = duet.text_id((repo / "duet" / "roles" / "second-review.md").read_text(encoding="utf-8"))
-        self.assertEqual(sorted(table["artifacts"]), ["filelock.py", "retry.py", "rotate-reports.sh"])
-        self.assertEqual({r["split"] for r in table["artifacts"].values()}, {"train", "holdout"})
+        self.assertEqual(sorted(table["artifacts"]),
+                         ["filelock.py", "real-d006-r2.md", "real-full-r6.md", "retry.py", "rotate-reports.sh"])
+        self.assertEqual({r["split"] for r in table["artifacts"].values()}, {"train", "holdout", "real"})
         for o in table["observations"]:
             self.assertIn(o["artifact"], table["artifacts"])
             self.assertIn(o["by"], ("matcher", "hand"))
@@ -2596,6 +2682,8 @@ class Scores(Base):
         self.assertEqual(duet.mixed_texts(table, "second-review.md"), {})
         for name, rule in table["artifacts"].items():  # известные неподсаженные объявлены; доказательства — test_unplanted
             with self.subTest(artifact=name):
+                if rule["split"] == "real":
+                    continue  # настоящий образец без подсаженных: unplanted в нём не бывает — test_real_samples
                 self.assertTrue(rule.get("unplanted"))
                 self.assertFalse({x for x in rule["unplanted"]} & set(rule["planted"]))
         corpus = duet.read_json(HERE.parents[2] / "duet" / "calib" / "claims.json")  # ROOT в тесте — песочница
@@ -2636,6 +2724,80 @@ class Scores(Base):
             duet.main(argv)
         self.assertEqual(len(json.loads((self.tmp / "scores.json").read_text(encoding="utf-8"))["observations"]), 1)
 
+    def real(self, **over):
+        """Настоящий образец в песочнице: файл диффа и запись таблицы (сплит real)."""
+        art = duet.ROOT / "duet" / "calib" / "real" / "r.diff.md"
+        art.parent.mkdir(parents=True, exist_ok=True)
+        art.write_text("@@ -1 +1 @@\n-a\n+b\n", encoding="utf-8")
+        rule = {"path": "duet/calib/real/r.diff.md", "split": "real", "known": ["F1", "F2"],
+                "match": {"F1": ["альфа"], "F2": ["бета"]}, "lines": {"F1": [1], "F2": [3]},
+                "source": {"run": "20260101-000009-review-aaaa", "review": "duet/reviews/x.md"}}
+        rule.update(over)
+        self.table["artifacts"]["r.diff.md"] = rule
+        path = self.tmp / "t.json"
+        path.write_text(json.dumps(self.table, ensure_ascii=False), encoding="utf-8")
+        return rule, path
+
+    def test_real_sample_needs_a_diff_known_findings_and_a_source(self):
+        """Настоящий образец — дифф, проверенные находки с шаблонами и строками, источник. Чего-то
+        нет — таблица не читается: иначе «известная находка» оправдала бы любую оценку."""
+        rule, path = self.real()
+        self.assertEqual(sorted(duet.load_table(path)["artifacts"]), ["a.py", "h.py", "r.diff.md"])
+        self.assertEqual((duet.defects(rule), duet.split_of(rule)), (["F1", "F2"], "real"))
+        self.assertEqual(duet.defects(self.table["artifacts"]["a.py"]), ["D1", "D2"])  # подсаженные — как прежде
+        for over, why in (({"path": "duet/calib/real/no.diff.md"}, "без path или файл диффа не найден"),
+                          ({"known": []}, "без known"),
+                          ({"match": {"F1": ["альфа"]}}, "без шаблона находки F2"),
+                          ({"lines": {"F1": [1]}}, "без строк находки F2"),
+                          ({"source": {"run": "x"}}, "без источника")):
+            with self.subTest(why=why), self.assertRaises(SystemExit) as cm:
+                _, path = self.real(**over)
+                duet.load_table(path)
+            self.assertIn("настоящий образец r.diff.md " + why, str(cm.exception))
+        _, path = self.real(split="train", planted=None)  # не настоящий — действуют прежние правила
+        with self.assertRaises(SystemExit) as cm:
+            duet.load_table(path)
+        self.assertIn("без path или planted", str(cm.exception))
+
+    def test_grade_on_a_real_sample(self):
+        rule, _ = self.real()
+        got = duet.grade([{"severity": "S2", "anchor": "tools/x.py:1", "claim": "тут альфа"},
+                          {"severity": "S2", "anchor": "tools/x.py:3", "claim": "непонятно что"},
+                          {"severity": "S1", "anchor": "tools/x.py:9", "claim": "постороннее"}], rule)
+        self.assertEqual((got["found"], got["missed"], got["extras"]), (["F1"], ["F2"], 2))
+        self.assertEqual(got["doubt"], {"F2": ["находка 2 (tools/x.py:3)"]})  # на строке известной находки — сомнение
+        self.assertEqual(duet.grade([{"severity": "S2", "claim": "бета"}], rule)["found"], ["F2"])
+
+    def test_minor_findings_of_a_real_review_are_not_extras(self):
+        """minor — находки S3 настоящего ревью: верны и приняты. Критик, который их поднимет, прав —
+        лишней такая находка не считается; оценке она не подлежит. Шаблон вне known и minor или
+        minor без шаблона — таблица не читается."""
+        whole = {"F1": ["альфа"], "F2": ["бета"], "m1": ["гамма"]}
+        rule, path = self.real(minor=["m1"], match=whole)
+        duet.load_table(path)
+        got = duet.grade([{"severity": "S2", "anchor": "tools/x.py:9", "claim": "тут гамма"}], rule)
+        self.assertEqual((got["found"], got["missed"], got["extras"]), ([], ["F1", "F2"], 0))
+        for over, why in (({"match": {**whole, "x9": ["дельта"]}}, "шаблон вне known и minor"),
+                          ({"minor": ["m1", "m2"]}, "находка minor без шаблона"),
+                          ({"minor": ["F1", "m1"]}, "minor — список находок, которых нет в known")):
+            with self.subTest(why=why), self.assertRaises(SystemExit) as cm:
+                _, path = self.real(**{"minor": ["m1"], "match": whole, **over})
+                duet.load_table(path)
+            self.assertIn(why, str(cm.exception))
+
+    def test_real_observations_stay_out_of_the_pareto_vector(self):
+        """Настоящий дифф — третий набор: в счёте по подсаженным его координат нет, показывается отдельно."""
+        self.real()
+        self.observe("v1", "A", "a.py", ["D1", "D2"])
+        self.observe("v1", "A", "r.diff.md", ["F1"])
+        self.assertEqual(sorted(duet.vectors(self.table, "second-review.md")[("v1", "A", "m")]), ["a.py/D1", "a.py/D2"])
+        report = duet.table_report(self.table, "second-review.md")
+        self.assertIn("Настоящие ревью (сплит real)", report)
+        self.assertIn("| A | m | v1 | 0.5 (—) |", report)
+        stat, total, stray = duet.corpus_stats(self.table, {"artifacts": {
+            "r.diff.md": [{"claim": "утверждение альфа", "found": ["F1"]}]}})
+        self.assertEqual((stat["r.diff.md/F1"], total, stray), ([1, 0, 0], 1, []))
+
     def test_cast_gets_the_score_table(self):
         self.observe("base", "A", "a.py", ["D1"])
         (duet.ROOT / "duet" / "calib").mkdir(parents=True)
@@ -2669,12 +2831,19 @@ class Evolve(Base):
         (duet.ROOT / "duet" / "calib" / "claims.json").write_text(json.dumps({"artifacts": {
             "a.py": [{"claim": "утверждение альфа", "found": ["D1"]}, {"claim": "утверждение бета", "found": ["D2"]},
                      {"claim": "постороннее утверждение", "found": []}],
-            "h.py": [{"claim": "утверждение гамма", "found": ["H1"]}]}}, ensure_ascii=False), encoding="utf-8")
+            "h.py": [{"claim": "утверждение гамма", "found": ["H1"]}],
+            "r.diff.md": [{"claim": "утверждение дельта", "found": ["R1"]}]}}, ensure_ascii=False), encoding="utf-8")
+        diff = duet.ROOT / "duet" / "calib" / "real" / "r.diff.md"  # настоящий образец — третий набор
+        diff.parent.mkdir(parents=True, exist_ok=True)
+        diff.write_text("@@ -1 +1 @@\n-a\n+b\n", encoding="utf-8")
         self.table = {"artifacts": {
             "a.py": {"path": "duet/calib/h6/a.py", "split": "train", "planted": ["D1", "D2"],
                      "criteria": {"D1": "про альфу", "D2": "про бету"}, "match": {"D1": ["альфа"], "D2": ["бета"]}},
             "h.py": {"path": "duet/calib/h6/h.py", "split": "holdout", "planted": ["H1"],
-                     "criteria": {"H1": "про гамму"}, "match": {"H1": ["гамма"]}}},
+                     "criteria": {"H1": "про гамму"}, "match": {"H1": ["гамма"]}},
+            "r.diff.md": {"path": "duet/calib/real/r.diff.md", "split": "real", "known": ["R1"],
+                          "match": {"R1": ["дельта"]}, "lines": {"R1": [1]},
+                          "source": {"run": "20260101-000009-review-aaaa", "review": "duet/reviews/x.md"}}},
             "observations": []}
         self.table_path = self.tmp / "scores.json"
         self.save_table()
@@ -3391,7 +3560,8 @@ class Evolve(Base):
         """Оценка включена, но в таблице нет train-артефактов, а holdout пуст: понятная ошибка до
         вызовов, а не падение при распаковке пустого вердикта (находка ревью F6)."""
         for art in self.table["artifacts"].values():
-            art["split"] = "holdout"
+            if duet.split_of(art) != "real":  # настоящий образец остаётся настоящим: в нём нет planted
+                art["split"] = "holdout"
         self.save_table()
         self.spec.update(holdout=0, candidate="v1")
         duet.POOL.parent.mkdir(parents=True)
@@ -3526,6 +3696,196 @@ class Evolve(Base):
             o.pop("text", None)
         self.assertEqual(duet.mixed_texts(table, "second-review.md"), {"base": {duet.NO_TEXT: 1}})
         self.assertIn("все наблюдения (1) без отпечатка", duet.mixed_warnings(table, "second-review.md")[0])
+
+    # третий набор: настоящий дифф с проверенными находками настоящего ревью (сплит real)
+
+    @staticmethod
+    def stray(artifact, line, claim="постороннее"):
+        return J({"verdict": "request_changes", "questions": [],
+                  "findings": [{"severity": "S2", "anchor": f"{artifact}:{line}", "claim": claim, "fix": "исправить"}]})
+
+    def test_real_split_costs_nothing_unless_named(self):
+        rid = "20260101-000041-review-aaaa"
+        self.trace(rid, ["D1"])
+        self.steps(self.reflect(self.new, rid), self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("гамма", artifact="h.py"), self.review("гамма", artifact="h.py"))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual(([r["split"] for r in res["evaluation"]], len(run.calls)), (["train", "holdout"], 5))
+
+    def test_real_split_is_evaluated_after_holdout_when_named(self):
+        """real: 1 — родитель и кандидат проходят по настоящему диффу после holdout; строка оценки
+        получает сплит real, наблюдения таблицы — тот же сплит, пересчёт на сохранённых ответах
+        различает и его."""
+        rid = "20260101-000041-review-aaaa"
+        self.trace(rid, ["D1"])
+        self.spec["real"] = 1
+        self.steps(self.reflect(self.new, rid), self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("гамма", artifact="h.py"), self.review("гамма", artifact="h.py"),
+                   self.review("дельта", artifact="r.diff.md"), self.review("дельта", artifact="r.diff.md"))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual(res["status"], "accepted")
+        self.assertEqual([(r["artifact"], r["split"]) for r in res["evaluation"]],
+                         [("a.py", "train"), ("h.py", "holdout"), ("r.diff.md", "real")])
+        self.assertEqual(res["evaluation"][2]["scores"], {"base": {"R1": 1.0}, "v1": {"R1": 1.0}})
+        self.assertEqual([c["prompt"] for c in run.calls][-2:],
+                         ["006-A-second-review@base-1.md", "007-A-second-review@v1-1.md"])
+        prompt = (run.dir / "prompts" / "006-A-second-review@base-1.md").read_text(encoding="utf-8")
+        self.assertIn("## Артефакт r.diff.md", prompt)
+        self.assertIn("@@ -1 +1 @@", prompt)
+        note_text = (run.dir / "evolve.md").read_text(encoding="utf-8")
+        self.assertIn("| r.diff.md | real | R1 1 | R1 1 | 0 → 0 |", note_text)
+        self.assertIn("Сплит real — настоящий дифф", note_text)
+        table = json.loads(self.table_path.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(o["split"] for o in table["observations"] if o["artifact"] == "r.diff.md"),
+                         ["real", "real"])
+        again = duet.recheck_run(run.dir, table)
+        self.assertEqual((again["status"], [r["split"] for r in again["evaluation"]]),
+                         ("accepted", ["train", "holdout", "real"]))
+
+    def test_loss_on_a_real_sample_rejects(self):
+        rid = "20260101-000042-review-aaaa"
+        self.trace(rid, ["D1"])
+        self.spec["real"] = ["r.diff.md"]
+        self.steps(self.reflect(self.new, rid), self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("гамма", artifact="h.py"), self.review("гамма", artifact="h.py"),
+                   self.review("дельта", artifact="r.diff.md"), self.stray("r.diff.md", 7))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual(res["status"], "rejected")
+        self.assertEqual(res["reasons"], ["r.diff.md: потеряны дефекты R1", "r.diff.md: лишних находок больше, 1 против 0"])
+        self.assertEqual((len(run.calls), self.pool()["v1"]["status"]), (7, "rejected"))
+
+    def test_extras_on_a_real_sample_alone_go_to_a_human(self):
+        """Лишняя находка на настоящем диффе — не приговор: вне списка известных бывают и верные."""
+        rid = "20260101-000043-review-aaaa"
+        self.trace(rid, ["D1"])
+        self.spec["real"] = 1
+        self.steps(self.reflect(self.new, rid), self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("гамма", artifact="h.py"), self.review("гамма", artifact="h.py"),
+                   self.review("дельта", artifact="r.diff.md"),
+                   J({"verdict": "request_changes", "questions": [], "findings": [
+                       {"severity": "S2", "anchor": "r.diff.md:1", "claim": "утверждение дельта", "fix": "x"},
+                       {"severity": "S1", "anchor": "r.diff.md:7", "claim": "постороннее", "fix": "x"}]}))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual((res["status"], res["reasons"]), ("unverified", ["r.diff.md: лишних находок больше, 1 против 0"]))
+        self.assertIn("## Лишние находки — истинность решает человек", (run.dir / "evolve.md").read_text(encoding="utf-8"))
+
+    def test_doubt_on_a_real_sample_is_not_a_silent_rejection(self):
+        rid = "20260101-000044-review-aaaa"
+        self.trace(rid, ["D1"])
+        self.spec["real"] = 1
+        self.steps(self.reflect(self.new, rid), self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("гамма", artifact="h.py"), self.review("гамма", artifact="h.py"),
+                   self.review("дельта", artifact="r.diff.md"), self.stray("r.diff.md", 1))  # на строке известной находки
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(list(res["doubt"]), ["r.diff.md"])
+        self.assertIn("## Оценщик под сомнением — решает человек", (run.dir / "evolve.md").read_text(encoding="utf-8"))
+
+    def test_real_sample_never_becomes_a_trace_or_train(self):
+        self.trace("20260101-000045-review-aaaa", [], artifact="r.diff.md")  # промах только на настоящем диффе
+        pack, notes, stat = duet.trace_pack(self.table, "second-review.md", "base", 4)
+        self.assertEqual((pack, stat), ([], {"train_observations": 0, "clean": 0}))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual((res["status"], len(run.calls)), ("no_traces", 0))  # не насыщение и не материал рефлексии
+
+    def test_real_key_takes_a_count_or_names(self):
+        for bad in ("1", -1, True, ["nope"]):
+            with self.assertRaises(SystemExit) as cm:
+                duet.real_artifacts(self.table, {"real": bad})
+            self.assertIn("real:", str(cm.exception), bad)
+        self.assertEqual((duet.real_artifacts(self.table, {}), duet.real_artifacts(self.table, {"real": 1}),
+                          duet.real_artifacts(self.table, {"real": ["r.diff.md"]})),
+                         ([], ["r.diff.md"], ["r.diff.md"]))
+
+    def retired_pair(self, status="applied"):
+        """Пул после переноса: v1 применён (его родитель base — уже новый текст роли), v0 снят."""
+        duet.POOL.parent.mkdir(parents=True, exist_ok=True)
+        old = duet.ROOT / "duet/evolve/candidates/second-review/v0.md"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text("Текст роли до переноса.", encoding="utf-8")
+        duet.POOL.write_text(json.dumps({"roles": {"second-review.md": {"candidates": {
+            "v1": {"text": self.new, "parent": "base", "status": status},
+            "v0": {"text": "duet/evolve/candidates/second-review/v0.md", "status": "retired"}}}}}, ensure_ascii=False),
+            encoding="utf-8")
+
+    def test_spec_parent_pairs_a_retired_text_against_the_applied_one(self):
+        """После переноса кандидата в роль его родитель base обозначает уже новый текст: пара
+        «снятый текст против роли» задаётся явно — parent спецификации сильнее записи кандидата."""
+        self.retired_pair()
+        self.spec.update(candidate="v1", parent="v0", holdout=0, real=1)
+        self.steps(self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("дельта", artifact="r.diff.md"), self.review("дельта", artifact="r.diff.md"))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual((res["parent"], res["parent_why"]), ("v0", "назначен спецификацией"))
+        self.assertEqual([(r["artifact"], r["split"]) for r in res["evaluation"]],
+                         [("a.py", "train"), ("r.diff.md", "real")])
+        self.assertEqual([c["prompt"] for c in run.calls][:2],
+                         ["001-A-second-review@v0-1.md", "002-A-second-review@v1-1.md"])
+        first = (run.dir / "prompts" / "001-A-second-review@v0-1.md").read_text(encoding="utf-8")
+        self.assertIn("Текст роли до переноса.", first)
+        self.spec["parent"] = "v7"
+        with self.assertRaises(SystemExit) as why:
+            self.run_exchange(duet.exchange_evolve)
+        self.assertIn("parent 'v7' нет в пуле", str(why.exception))
+
+    def test_measure_writes_observations_but_not_the_verdict(self):
+        """Замер перенесённого в роль текста не переписывает его вердикт в пуле: пара оценивается,
+        наблюдения ложатся в таблицу, статус и его причины остаются прежними."""
+        self.retired_pair()
+        self.spec.update(candidate="v1", parent="v0", holdout=0, real=1, measure=True)
+        self.steps(self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("дельта", artifact="r.diff.md"), self.stray("r.diff.md", 7))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual((res["status"], res["reasons"]), ("rejected", [
+            "r.diff.md: потеряны дефекты R1", "r.diff.md: лишних находок больше, 1 против 0"]))
+        self.assertEqual(self.pool()["v1"], {"text": self.new, "parent": "base", "status": "applied"})  # вердикт не тронут
+        self.assertEqual(sorted((o["artifact"], o["candidate"])
+                                 for o in json.loads(self.table_path.read_text(encoding="utf-8"))["observations"]),
+                         [("a.py", "v0"), ("a.py", "v1"), ("r.diff.md", "v0"), ("r.diff.md", "v1")])
+        self.assertIn("Только замер (`measure`)", (run.dir / "evolve.md").read_text(encoding="utf-8"))
+
+    def test_measure_needs_a_known_candidate(self):
+        """Замер — про известный текст; кандидат из новой рефлексии без вердикта не остаётся."""
+        self.spec["measure"] = True
+        with self.assertRaises(SystemExit) as why:
+            self.run_exchange(duet.exchange_evolve)
+        self.assertIn("measure: только вместе с candidate", str(why.exception))
+
+    def test_real_only_measurement_without_train_and_holdout(self):
+        """Train-артефактов в таблице нет, holdout задан нулём, настоящий образец назван — оценка
+        идёт только по нему. Причина «ни на одном train-артефакте не найден новый дефект» не
+        приписывается тому, чего не было; без holdout приём кода не ставится."""
+        duet.POOL.parent.mkdir(parents=True)
+        duet.POOL.write_text(json.dumps({"roles": {"second-review.md": {"candidates": {"v1": {
+            "text": self.new, "parent": "base", "status": "proposed"}}}}}, ensure_ascii=False), encoding="utf-8")
+        self.table["artifacts"].pop("a.py")
+        self.save_table()
+        self.spec.update(candidate="v1", holdout=0, real=1)
+        self.steps(self.review("дельта", artifact="r.diff.md"), self.review("дельта", artifact="r.diff.md"))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual((res["status"], res["reasons"]), ("unverified", []))
+        self.assertEqual(([(r["artifact"], r["split"]) for r in res["evaluation"]], len(run.calls)),
+                         ([("r.diff.md", "real")], 2))
+
+    def test_real_sample_brings_its_own_limits_and_check_results(self):
+        """Настоящий образец несёт контекст своего ревью: ограничения и результат проверок приходят
+        в промпт оценочного хода; у артефактов с подсаженными дефектами промпт прежний."""
+        self.retired_pair(status="proposed")
+        self.trace("20260101-000046-review-aaaa", ["D1"])
+        self.table["artifacts"]["r.diff.md"].update(constraints=["Дифф хода — в отдельном входе"],
+                                                    checks=[{"id": "tests", "ok": True}])
+        self.save_table()
+        self.spec.update(candidate="v1", holdout=0, real=1)
+        self.steps(self.review("альфа"), self.review("альфа", "бета"),
+                   self.review("дельта", artifact="r.diff.md"), self.review("дельта", artifact="r.diff.md"))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        prompts = run.dir / "prompts"
+        planted = (prompts / "002-A-second-review@v1-1.md").read_text(encoding="utf-8")
+        real = (prompts / "004-A-second-review@v1-1.md").read_text(encoding="utf-8")
+        self.assertIn("- Дифф хода — в отдельном входе\n- Файлы не менять", real)
+        self.assertIn('"id": "tests"', real)
+        self.assertNotIn("- Дифф хода", planted)
+        self.assertIn("проверки не заданы", planted)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 {
-  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в командах: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python} {ctxmode} (список-плейсхолдер: разворачивается в --mode lightweight для ролей из lightweight_roles, иначе исчезает). {schema} — необязательный: у mcode его нет, потому что проверка схемы внутри CLI (STRUCTURED_OUTPUT_INVALID) теряет оплаченный ответ целиком — вступительная строка перед JSON стоила 97 тыс. токенов (2026-12-12, H-CAL-6); схему проверяет дирижёр и чинит формат одним ходом ремонта. cmd_read — роли без записи файлов, cmd_write — роли исполнителя. Лимит шагов и время можно задать роли отдельно: max_steps_<роль>, timeout_<роль>. readonly_mode: false — у места нет режима «только чтение», тогда дирижёр даёт ему своё дерево на любую роль. window_5h_excludes / window_7d_excludes — модели, которые это окно подписки не тратят (M4 у MiniMax тратит только неделю). role_classes — раскладка ролей по классам моделей (mechanic/strong); без ключа действуют умолчания дирижёра, strong_roles в spec.json добавляет роль в strong на один запуск. advisor_off_roles у места — роли, на которых --advisor вырезается из команды (advisor тратит квоту сильной модели даже на дешёвом ходу). Оценки расхода: session_overhead / session_overhead_lightweight (вход в lightweight-режиме), chars_per_token, step_tokens, est_output_tokens — только для --dry-run и мест без usage_json. Ключ status дирижёр не читает.",
+  "_comment": "Конфиг мест для этого ноутбука. Плейсхолдеры в командах: {cwd} {prompt_file} {schema} {max_steps} {timeout} {model} {session} {root} {python} {ctxmode} (список-плейсхолдер: разворачивается в --mode lightweight для ролей из lightweight_roles, иначе исчезает). {schema} — необязательный: у mcode его нет, потому что проверка схемы внутри CLI (STRUCTURED_OUTPUT_INVALID) теряет оплаченный ответ целиком — вступительная строка перед JSON стоила 97 тыс. токенов (2026-12-12, H-CAL-6); схему проверяет дирижёр и чинит формат одним ходом ремонта. cmd_read — роли без записи файлов, cmd_write — роли исполнителя. Лимит шагов и время можно задать роли отдельно: max_steps_<роль>, timeout_<роль>. readonly_mode: false — у места нет режима «только чтение», тогда дирижёр даёт ему своё дерево на любую роль. window_5h_excludes / window_7d_excludes — модели, которые это окно подписки не тратят (M4 у MiniMax тратит только неделю). role_classes — раскладка ролей по классам моделей (mechanic/strong); без ключа действуют умолчания дирижёра, strong_roles в spec.json добавляет роль в strong на один запуск. advisor_off_roles у места — роли, на которых --advisor вырезается из команды (advisor тратит квоту сильной модели даже на дешёвом ходу). Оценки расхода: session_overhead / session_overhead_lightweight (вход в lightweight-режиме), chars_per_token, step_tokens, est_output_tokens — только для --dry-run и мест без usage_json. Ключ status дирижёр не читает. {flags} — дополнительные аргументы команды места из spec.seat_flags (A/B режимов CLI): входят в подпись ответа, поэтому ответ другого режима не подставится из кэша. {diag} — --diagnostics-dir с каталогом хода, если у места diagnostics: true: пошаговая диагностика хода (шаги и инструменты) видна в журнале.",
   "role_classes": {
     "mechanic": [
       "score-options.md"
@@ -57,6 +57,7 @@
       "status": "Официальный CLI MiniMax Code 0.8.5, установлен по решению владельца 2026-12-09; логин приложения подхватывается. Контракт проверен 2026-12-09 дымовыми вызовами и полным ревью D-003 силами M4 (10 находок, все якоря верны). Advisor: mcode exec не наследует advisor приложения, поэтому команда передаёт --advisor minimax/MiniMax-M4 — основная модель может передать вопрос M4; токены advisor идут в недельную квоту M4, в usage основной модели не входят и прибавляются дирижёром к расходу хода. У mcode нет штатного режима «только чтение» (permission: smart, full, off): поэтому readonly_mode выключен и каждая роль места работает в своём дереве дирижёра; запись в нём видна как флаг read_role_wrote, а дереву владельца не вредит.",
       "isolated": true,
       "readonly_mode": false,
+      "diagnostics": true,
       "window_5h_excludes": [
         "M4"
       ],
@@ -79,6 +80,8 @@
         "--prompt-mode",
         "work",
         "{ctxmode}",
+        "{flags}",
+        "{diag}",
         "--advisor",
         "{advisor}",
         "--input",
@@ -101,6 +104,8 @@
         "--prompt-mode",
         "work",
         "{ctxmode}",
+        "{flags}",
+        "{diag}",
         "--advisor",
         "{advisor}",
         "--input",

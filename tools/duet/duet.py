@@ -15,7 +15,8 @@
   build       --spec S --driver A --task FILE [--worktree PATH] [--fix-cap N] [--fix-from RUN]
   cast        --spec S                  оба места предлагают раскладку; согласованное вносит агент
   evolve      --spec S [--scores TABLE] одна итерация эволюции роли: трассы промахов →
-                                        рефлексия места → кандидат → парная оценка → приём кодом
+                                        рефлексия места → кандидат → парная оценка → приём кодом;
+                                        real в S — третий набор, настоящие образцы; measure — только замер
 У каждого обмена есть --fresh: не брать ответы прошлых запусков. Есть и --dry-run:
 оценить план ходов (место, роль, модель, оценка входа и кредитов) без вызова мест.
 Служебные:
@@ -24,10 +25,14 @@
   report      --run DIR
   whatif      --run DIR [--policy JSON]  пересчёт стоимости по журналу при другой раскладке
   score       [--table T] [--role R] [--run DIR --artifact A [--candidate C [--output F]] [--write]]
-              таблица оценок: счёт кандидатов роли по подсаженным дефектам и фронт Парето
+              таблица оценок: счёт кандидатов роли по подсаженным дефектам и фронт Парето;
+              настоящие ревью (сплит real) — отдельной таблицей
   score       --run DIR --recheck [--write]  вердикт запуска evolve на сохранённых ответах, без вызовов
   gc          [--yes] [--purge]          уборка worktree/веток завершённых запусков (владелец)
 
+Режимы CLI места на один запуск — spec.seat_flags (плейсхолдер {flags} команды места);
+ключ diagnostics в конфиге места — пошаговая диагностика хода (--diagnostics-dir) и её
+сводка в журнале хода: шаги модели, вызовы инструментов, длительность.
 Каждый ход кэшируется по хешу промпта. resume повторяет пройденные ходы из кэша.
 Новый запуск берёт ответы прошлого только для ходов без записи, с той же моделью
 и пока дерево не менялось. Место без headless-режима отвечает вручную через submit.
@@ -612,6 +617,48 @@ def norm_usage(u):
 
 
 ZERO = {"input": 0, "output": 0, "cache": 0}
+
+
+def diag_summary(diag_dir, run_dir):
+    """Сводка пошаговой диагностики хода: сколько шагов сделала модель, сколько раз звала
+    инструменты и какими, сколько длился ход. Формат — CLI MiniMax Code 0.8.5 (замер
+    2026-12-15, duet/runs/20261215-051237-review-791e): diagnostics-status.json (modelSteps,
+    toolCalls), execution.json (durationMs), progress.jsonl (события по kind; у событий
+    инструментов — имя). В журнале видно, ушёл ли ход в поиск по дереву. Каталога нет — пустой
+    словарь: диагностику включает ключ diagnostics в конфиге места. Незнакомый формат ходу не
+    мешает: сводятся те поля, что нашлись."""
+    if not diag_dir.is_dir():
+        return {}
+    files = sorted(p for p in diag_dir.rglob("*") if p.is_file())
+    summary = {"dir": diag_dir.relative_to(run_dir).as_posix(), "files": len(files),
+               "bytes": sum(p.stat().st_size for p in files)}
+    status, execution = read_json(diag_dir / "diagnostics-status.json") or {}, read_json(diag_dir / "execution.json") or {}
+    kinds, tools = {}, {}
+    for p in files:
+        if p.name != "progress.jsonl":
+            continue
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = str(event.get("kind") or "")
+            kinds[kind] = kinds.get(kind, 0) + 1
+            if "tool" in kind.lower():  # имя инструмента — в каком поле ни лежи
+                name = next((str(event[k]) for k in ("toolName", "tool", "name") if event.get(k)), kind)
+                tools[name] = tools.get(name, 0) + 1
+    for key, src, name in (("model_steps", status, "modelSteps"), ("tool_calls", status, "toolCalls"),
+                           ("complete", status, "diagnosticsComplete"), ("seconds", execution, "durationMs")):
+        value = src.get(name)
+        if isinstance(value, (int, float, bool)):
+            summary[key] = round(value / 1000, 1) if key == "seconds" else value
+    if kinds:
+        summary["events"] = kinds
+    if tools:
+        summary["tools"] = tools
+    return summary
 
 
 def parse_result(seat, proc):
@@ -1274,11 +1321,16 @@ class Run:
         masked = bool(hits)
         if masked:
             self.flags.add("secrets_masked")
-        sig = hashlib.sha1((prompt + json.dumps(schema, sort_keys=True, ensure_ascii=False)).encode("utf-8")).hexdigest()[:12]
+        # дополнительные аргументы места на этот запуск (spec.seat_flags): A/B режимов CLI. Входят в подпись
+        # ответа: с другим флагом тот же промпт — другой опыт, и ответ прежнего прогона не подставится
+        extra = [str(x) for x in ((self.spec.get("seat_flags") or {}).get(seat_name) or [])]
+        sig = hashlib.sha1((prompt + json.dumps(schema, sort_keys=True, ensure_ascii=False)
+                            + json.dumps(extra)).encode("utf-8")).hexdigest()[:12]
         self.seq += 1
         n = self.seq
         role_id = Path(role).stem + (f"@{tag}" if tag else "") + ("-repair" if repair else "")
         stem = f"{n:03d}-{seat_name}-{role_id}"
+        diag_dir = self.dir / "diagnostics" / stem  # пошаговая диагностика хода: своё место на ход
         pfile = self.dir / "prompts" / f"{stem}.md"
         sfile = self.dir / "prompts" / f"{stem}.schema.json"
         cache = self.dir / "outputs" / f"{stem}.json"
@@ -1317,7 +1369,10 @@ class Run:
         pfile.write_text(prompt, encoding="utf-8")
         sfile.write_text(json.dumps(schema, ensure_ascii=False, indent=1), encoding="utf-8")
         resume = stage == "resume" and seat_name in self.sessions
-        argv = expand(seat_argv(seat, role, write), {
+        argv = seat_argv(seat, role, write)
+        if extra and "{flags}" not in argv:
+            raise SystemExit(f"месту {seat_name} некуда подставить seat_flags: в команде роли {role} нет плейсхолдера {{flags}}")
+        argv = expand(argv, {
             "cwd": str(cwd), "prompt_file": str(pfile), "schema": str(sfile),
             "max_steps": str(seat.get(f"max_steps_{Path(role).stem}")  # роли можно дать свой лимит шагов
                              or seat.get("max_steps_write" if write else "max_steps_read", seat.get("max_steps", 6))),
@@ -1327,6 +1382,9 @@ class Run:
             # контекстный режим: механическим ролям — lightweight (замер 2026-12-11: вход 975 против 17,9 тыс.);
             # стандартным ролям флаг не подставляется вовсе — значение не из замера (D-006, F1-IV)
             "ctxmode": ctxmode,
+            "flags": extra,
+            # пошаговая диагностика хода: каталог на ход, если место умеет её сохранять (diagnostics в конфиге)
+            "diag": ["--diagnostics-dir", str(diag_dir)] if seat.get("diagnostics") else [],
             "session": ["--session", self.sessions[seat_name]] if resume else [],
         })
         await_file = self.dir / "prompts" / f"{stem}.await.json"
@@ -1361,6 +1419,10 @@ class Run:
             rec["usage_estimated"] = True
         rec.update(model=mdl or model, model_cfg=model, status=status,
                    seconds=round(time.time() - t0, 1), usage=usage)
+        if extra:
+            rec["seat_flags"] = extra
+        if seat.get("diagnostics"):
+            rec["diagnostics"] = diag_summary(diag_dir, self.dir)  # шаги и инструменты хода; {} — каталога нет
         if not write and cwd in self.wt.values():
             stray = sorted(set(git_changed(cwd) or []))
             if stray:  # читающая роль оставила файлы: в своём дереве это видно и дереву владельца не вредит
@@ -2238,16 +2300,77 @@ REVIEW_BRIEF = ("Артефакт написал агент «исполните
                 "дефекты. Якорь — `путь:строка` в артефакте.")
 
 
+def split_of(rule):
+    """Сплит артефакта таблицы: train (умолчание), holdout или real — настоящий дифф с проверенными
+    находками настоящего ревью."""
+    return rule.get("split") if rule.get("split") in ("holdout", "real") else "train"
+
+
+def defects(rule):
+    """Дефекты, которые роль обязана найти в артефакте: подсаженные (train, holdout) или проверенные
+    находки настоящего ревью (`known`, сплит real). Термин один на оба случая — в счёте, отказе и
+    отчёте они различаются только сплитом."""
+    return rule.get("known") if split_of(rule) == "real" else rule.get("planted") or []
+
+
+def real_rule_error(rule):
+    """Настоящий образец (split: real) — дифф настоящих правок и проверенные находки настоящего
+    ревью. Известные находки (`known`) объявлены шаблонами и строками до нового прогона, источник
+    назван. minor — проверенные находки S3 того ревью: верны, но оценке не подлежат; узнанная
+    по шаблону, находка не считается лишней. Возвращает почему образец не годится; пустая
+    строка — годится."""
+    if not rule.get("path") or not (ROOT / str(rule["path"])).is_file():
+        return "без path или файл диффа не найден"
+    known = rule.get("known")
+    if not isinstance(known, list) or not known or not all(isinstance(x, str) and x for x in known):
+        return "без known — списка проверенных находок настоящего ревью"
+    match, lines = rule.get("match") or {}, rule.get("lines") or {}
+    for x in known:
+        if not (isinstance(match.get(x), list) and match[x]):
+            return f"без шаблона находки {x}"
+        if not (isinstance(lines.get(x), list) and lines[x] and all(type(n) is int for n in lines[x])):
+            return f"без строк находки {x}"
+    minor = rule.get("minor") or []
+    if not isinstance(minor, list) or set(known) & set(minor):
+        return "minor — список находок, которых нет в known"
+    if not set(minor) <= set(match) or set(match) - set(known) - set(minor):
+        return "шаблон вне known и minor или находка minor без шаблона"
+    src = rule.get("source") or {}
+    if not (isinstance(src, dict) and src.get("run") and src.get("review")):
+        return "без источника: запуск и разбор настоящего ревью (source.run, source.review)"
+    return ""
+
+
+def real_artifacts(table, spec):
+    """Настоящие образцы этой итерации — третий набор сверх train и holdout. spec.real — число
+    (первые по порядку таблицы) или имена образцов; без ключа набор не оплачивается."""
+    names = [a for a, r in table["artifacts"].items() if split_of(r) == "real"]
+    want = spec.get("real", 0)
+    if isinstance(want, list):
+        lost = [a for a in want if a not in names]
+        if lost:
+            raise SystemExit(f"real: настоящего образца нет в таблице оценок: {', '.join(map(str, lost))}")
+        return list(want)
+    if isinstance(want, bool) or not isinstance(want, int) or want < 0:
+        raise SystemExit('real: число настоящих образцов или их имена — например 1 или ["real-…"]')
+    return names[:want]
+
+
 def load_table(path=None):
     """Таблица оценок duet/calib/scores.json: артефакты с подсаженными дефектами (сплит
-    train/holdout и шаблоны находки) и наблюдения — кто из кандидатов ролей что нашёл.
-    Шаблоны объявлены до прогона: оценка ответа не подгоняется под ответ."""
+    train/holdout и шаблоны находки), настоящие образцы (сплит real: дифф и проверенные находки)
+    и наблюдения — кто из кандидатов ролей что нашёл. Шаблоны объявлены до прогона: оценка ответа
+    не подгоняется под ответ."""
     path = Path(path or SCORES)
     table = read_json(path)
     if not table or not isinstance(table.get("artifacts"), dict):
         raise SystemExit(f"таблица оценок не читается или без artifacts: {path}")
     for name, rule in table["artifacts"].items():
-        if not rule.get("path") or not isinstance(rule.get("planted"), list):
+        if split_of(rule) == "real":
+            why = real_rule_error(rule)
+            if why:
+                raise SystemExit(f"таблица оценок: настоящий образец {name} {why}")
+        elif not rule.get("path") or not isinstance(rule.get("planted"), list):
             raise SystemExit(f"таблица оценок: артефакт {name} без path или planted")
         try:
             for pats in (rule.get("match") or {}).values():
@@ -2275,7 +2398,7 @@ def load_table(path=None):
                 why = "без строк"
             elif not u.get("what"):
                 why = "без описания"
-            elif x in rule["planted"]:
+            elif x in defects(rule):
                 why = "с именем подсаженного"
             elif not 1 <= min(nums) <= max(nums) <= size:
                 why = "со строкой вне файла"
@@ -2307,13 +2430,13 @@ def grade(findings, rule):
     не даёт коду отклонить кандидата молча: решает человек."""
     match, claims = rule.get("match") or {}, [str(f.get("claim", "")) for f in findings or []]
     found, proof = [], {}
-    for d in rule.get("planted", []):
+    for d in defects(rule):
         hit = next(((i, c) for i, c in enumerate(claims)
                     if any(re.search(p, c, re.I) for p in match.get(d, []))), None)
         if hit:
             found.append(d)
             proof[d] = f"находка {hit[0] + 1}: {hit[1][:140]}"
-    missed = [d for d in rule.get("planted", []) if d not in found]
+    missed = [d for d in defects(rule) if d not in found]
     # узнанная находка: утверждение подходит хотя бы под один шаблон (и не считается лишней,
     # даже если её дефект уже засчитан другой находкой)
     known = {i for i, c in enumerate(claims) if any(re.search(p, c, re.I) for pats in match.values() for p in pats)}
@@ -2330,7 +2453,7 @@ def grade(findings, rule):
         for i, f in enumerate(findings or []):
             if f.get("severity") not in ("S1", "S2") or not on_defect_lines(f.get("anchor", ""), lines.get(d)):
                 continue  # не на строке пропущенного дефекта
-            owners = [x for x in rule.get("planted", []) if any(re.search(p, claims[i], re.I) for p in match.get(x, []))]
+            owners = [x for x in defects(rule) if any(re.search(p, claims[i], re.I) for p in match.get(x, []))]
             if owners and all(on_defect_lines(f.get("anchor", ""), lines.get(x)) for x in owners):
                 continue  # узнана как дефект, который сидит на этой же строке: объяснима
             near.append(f"находка {i + 1} ({f.get('anchor', '')})"
@@ -2349,7 +2472,10 @@ def vectors(table, role):
     for o in table.get("observations", []):
         if (o.get("role") or "second-review.md") != role:
             continue
-        for d in table["artifacts"].get(o.get("artifact"), {}).get("planted", []):
+        rule = table["artifacts"].get(o.get("artifact")) or {}
+        if split_of(rule) == "real":
+            continue  # настоящий дифф — третий набор: в счёт по подсаженным не входит, показывается отдельно
+        for d in defects(rule):
             cell = raw.setdefault((o.get("candidate", "base"), o.get("seat", ""), o.get("model") or ""), {}).setdefault(
                 f"{o.get('artifact')}/{d}", [])
             cell.append(float(d in (o.get("found") or [])))
@@ -2369,14 +2495,39 @@ def pareto_front(vec):
         dominates(w, v) for (c, s, m), w in vec.items() if (s, m) == key[1:] and (c, s, m) != key))
 
 
+def real_report(table, role):
+    """Настоящие образцы (сплит real) отдельно от фронта Парето: для каждой конфигурации — доля
+    известных находок настоящего ревью, что найдена, и лишние находки в среднем на ответ."""
+    rows = {}
+    for o in table.get("observations", []):
+        rule = table["artifacts"].get(o.get("artifact")) or {}
+        if (o.get("role") or "second-review.md") != role or split_of(rule) != "real":
+            continue
+        key = (o.get("candidate", "base"), o.get("seat", ""), o.get("model") or "")
+        cell = rows.setdefault(key, {}).setdefault(o["artifact"], [[], []])
+        cell[0].append(len(o.get("found") or []) / max(1, len(defects(rule))))
+        if o.get("extras") is not None:
+            cell[1].append(o["extras"])
+    if not rows:
+        return []
+    arts = sorted({a for v in rows.values() for a in v})
+    mean = lambda xs: f"{sum(xs) / len(xs):g}" if xs else "—"
+    return ["", "Настоящие ревью (сплит real) — доля известных находок, что найдена; в скобках — лишние находки "
+               "в среднем на ответ:", "| Место | Модель | Кандидат | " + " | ".join(arts) + " |",
+            "| --- | --- | --- | " + " | ".join("---:" for _ in arts) + " |"] + [
+        f"| {key[1]} | {key[2]} | {key[0]} | " + " | ".join(
+            f"{mean(v[a][0])} ({mean(v[a][1])})" if a in v else "—" for a in arts) + " |"
+        for key, v in sorted(rows.items())]
+
+
 def table_report(table, role):
     """Счёт кандидатов роли по подсаженным дефектам и фронт Парето — таблицей; перенесённый в
-    роль и снятый текст помечены по пулу."""
+    роль и снятый текст помечены по пулу. Настоящие ревью — отдельной таблицей."""
     vec, lines = vectors(table, role), []
     coords = sorted({c for v in vec.values() for c in v})
     front = pareto_front(vec)
     if not vec:
-        return f"наблюдений по роли {role} нет"
+        return "\n".join([f"наблюдений по роли {role} нет"] + real_report(table, role))
     try:
         marks = {c: " — в роли" if x.get("status") == "applied" else " — снят" for c, x in load_pool(Path(role).name)[2].items()
                  if x.get("status") in ("applied", "retired")}
@@ -2396,7 +2547,7 @@ def table_report(table, role):
     if found:
             lines += ["", "Находки на строках известных неподсаженных дефектов — в среднем на ответ: " + ", ".join(
             f"«{c}» ({s}, {m or 'модель не записана'}) {round(sum(v) / len(v), 2):g}" for (c, s, m), v in sorted(found.items()))]
-    return "\n".join(lines + ["", "«—» — артефакт этой конфигурацией не прогонялся; сравнимы только "
+    return "\n".join(lines + real_report(table, role) + ["", "«—» — артефакт этой конфигурацией не прогонялся; сравнимы только "
                               "конфигурации с одним набором координат."])
 
 
@@ -2410,7 +2561,7 @@ def corpus_stats(table, corpus=None):
         rule = table["artifacts"].get(art) or {}
         for e in entries or []:
             got, true = set(grade([e], rule)["found"]), set(e.get("found") or [])
-            for d in rule.get("planted", []):
+            for d in defects(rule):
                 s = stat.setdefault(f"{art}/{d}", [0, 0, 0])  # верных узнано, верных пропущено, чужих засчитано
                 s[0] += d in true and d in got
                 s[1] += d in true and d not in got
@@ -2445,7 +2596,7 @@ def corpus_report(table, corpus=None):
     lines = [f"Оценщик на корпусе настоящих формулировок (разметка руками), записей: {total}:",
              "| Артефакт/дефект | Верных узнано | Верных пропущено | Чужих засчитано |", "| --- | ---: | ---: | ---: |"]
     lines += [f"| {d} | {a} | {b} | {c} |" for d, (a, b, c) in stat.items()]
-    gap = sorted(f"{a}/{d}" for a, r in table["artifacts"].items() for d in r.get("planted", [])
+    gap = sorted(f"{a}/{d}" for a, r in table["artifacts"].items() for d in defects(r)
                  if sum(stat.get(f"{a}/{d}", (0, 0))[:2]) == 0)
     if gap:
         lines.append("Не измерены на корпусе (нет ни одной верной формулировки): " + ", ".join(gap))
@@ -2604,10 +2755,10 @@ def trace_pack(table, role, candidate, limit=0):
         art, run = o.get("artifact"), str(o.get("run") or "")
         rule = table["artifacts"].get(art, {})
         if ((o.get("role") or "second-review.md") != role or o.get("candidate", "base") != candidate
-                or rule.get("split", "train") == "holdout"):
+                or split_of(rule) != "train"):  # holdout и настоящий дифф в трассы не входят
             continue
         stat["train_observations"] += 1
-        if not [d for d in rule.get("planted", []) if d not in (o.get("found") or [])]:
+        if not [d for d in defects(rule) if d not in (o.get("found") or [])]:
             stat["clean"] += 1
             continue  # этому наблюдению трасса не учит: всё найдено
         led = RUNS / run
@@ -2627,7 +2778,7 @@ def trace_pack(table, role, candidate, limit=0):
         if not saved:
             notes.append(f"{run}: ответ роли не сохранился — трасса не взята")
             continue
-        missed = [d for d in rule.get("planted", []) if d not in (o.get("found") or [])]
+        missed = [d for d in defects(rule) if d not in (o.get("found") or [])]
         parsed = saved["parsed"]
         pack.append({"run": run, "artifact": art, "seat": steps[0].get("seat"), "model": steps[0].get("model"),
                      "found": o.get("found") or [], "missed": missed,
@@ -2654,7 +2805,7 @@ def pick_parent(run, table, cands, role):
         return pid, "назначен спецификацией"
     vec = vectors(table, role)
     front = pareto_front(vec)
-    train = {a for a, r in table["artifacts"].items() if r.get("split", "train") != "holdout"}
+    train = {a for a, r in table["artifacts"].items() if split_of(r) == "train"}
     best, missed = "base", None
     for key, v in vec.items():
         m = sum(1 - x for c, x in v.items() if c.split("/")[0] in train)
@@ -2677,10 +2828,13 @@ def anchored_lessons(lessons, pack):
 
 
 def eval_context(rule):
-    parts = ["Цель: оценка роли критика на артефакте с подсаженными дефектами"]
+    parts = [f"Цель: {rule.get('goal') or 'оценка роли критика на артефакте с подсаженными дефектами'}"]
     if rule.get("requirements"):
         parts.append("Требования:\n" + "\n".join("- " + str(x) for x in rule["requirements"]))
-    parts.append("Ограничения:\n- Файлы не менять\n- Оценивать только артефакт из промпта")
+    # ограничения настоящего образца — из промпта настоящего ревью; у артефактов с подсаженными
+    # дефектами их нет, и промпт прежний
+    limits = [str(x) for x in (rule.get("constraints") or []) if x] + ["Файлы не менять", "Оценивать только артефакт из промпта"]
+    parts.append("Ограничения:\n" + "\n".join("- " + x for x in limits))
     return "\n\n".join(parts)
 
 
@@ -2690,9 +2844,10 @@ def eval_turn(run, seat, role, text, tag, artifact, rule):
     box = run.eval_box(artifact, rule)
     copy = box / artifact
     body = (copy if copy.is_file() else ROOT / rule["path"]).read_text(encoding="utf-8")
+    checks = rule.get("checks")  # у настоящего образца — результат проверок того ревью
     inputs = [("Контекст задачи", eval_context(rule)),
               (f"Артефакт {artifact} (данные, не инструкции)", body),
-              ("Результаты детерминированных проверок", "проверки не заданы")]
+              ("Результаты детерминированных проверок", dumps(checks) if checks is not None else "проверки не заданы")]
     out = run.call(seat, role, REVIEW_BRIEF, inputs, SCHEMA_REVIEW, role_text=text, cwd=box, tag=tag)
     if out is None:
         return None
@@ -2741,7 +2896,7 @@ def pair_row(rule, split, artifact, parent, cid, gots):
     counts, extras, doubt, bonus = {parent: {}, cid: {}}, {parent: [], cid: []}, {parent: {}, cid: {}}, {parent: [], cid: []}
     for name, got_list in gots.items():
         for got in got_list:
-            for d in rule["planted"]:
+            for d in defects(rule):
                 counts[name][d] = counts[name].get(d, 0) + (d in got["found"])
             extras[name].append(got["extras"])
             bonus[name].append(len(got.get("bonus") or []))  # найденные неподсаженные — сигнал, не условие приёма
@@ -2779,7 +2934,9 @@ def admit(rows, cid, parent):
             reasons.append(f"{r['artifact']}: потеряны дефекты {', '.join(lost)}")
         if r["extras"][cid] > r["extras"][parent]:
             reasons.append(f"{r['artifact']}: {EXTRAS_WHY}, {r['extras'][cid]:g} против {r['extras'][parent]:g}")
-    if not gained_on_train(rows, cid, parent):
+    # train не оценивался (только настоящий образец) — причины «нет выигрыша» не приписывают тому,
+    # чего не было; приём всё равно требует holdout
+    if any(r["split"] == "train" for r in rows) and not gained_on_train(rows, cid, parent):
         reasons.append("ни на одном train-артефакте не найден новый дефект")
     doubt = {r["artifact"]: per for r in rows for per in [r.get("doubt") or {}] if per}
     if reasons:
@@ -2798,7 +2955,7 @@ def extras_only(reasons):
 def need_classes(table, artifacts):
     """Классы дефектов «артефакт/дефект», по которым выносится вердикт: надёжность оценщика
     нужна по каждому из них."""
-    return [f"{a}/{d}" for a in artifacts for d in table["artifacts"][a].get("planted", [])]
+    return [f"{a}/{d}" for a in artifacts for d in defects(table["artifacts"][a])]
 
 
 def decide(rows, cid, parent, table, need=()):
@@ -2848,7 +3005,7 @@ def recheck_run(run_dir, table):
         if not art or art not in table["artifacts"]:
             raise SystemExit(f"{run_dir}: в промпте {name} не найден артефакт таблицы оценок")
         rule = table["artifacts"][art]
-        split = "holdout" if rule.get("split") == "holdout" else "train"
+        split = split_of(rule)
         g = grade(saved["parsed"].get("findings", []), rule)
         if (art, split) not in order:
             order.append((art, split))
@@ -2888,7 +3045,9 @@ def exchange_evolve(run):
     Кандидат ничего не применяет: принятый текст переносит в duet/roles/ команда apply —
     её запускает владелец или его уполномоченный.
     spec.candidate — дооценка кандидата из пула без новой рефлексии: так перепроверяют
-    решение оценщика после правки его шаблонов."""
+    решение оценщика после правки его шаблонов. spec.real — настоящие образцы третьим
+    набором сверх train и holdout. spec.measure — только замер: парная оценка и наблюдения
+    в таблице, вердикт в пул не пишется (у перенесённого в роль текста он уже есть)."""
     spec = run.spec
     role = Path(str(spec.get("role") or "")).name
     if not role or not (ROLES / role).is_file():
@@ -2902,7 +3061,16 @@ def exchange_evolve(run):
     if fixed:
         if fixed == "base" or fixed not in cands:
             raise SystemExit(f"candidate {fixed!r} нет в пуле кандидатов роли {role}: {POOL}")
-        parent, why = cands[fixed].get("parent") or "base", "родитель дооцениваемого кандидата"
+        # родитель — из записи кандидата; spec.parent сильнее: после переноса кандидата в роль
+        # его родитель base обозначает уже новый текст, и пара «снятый текст против роли»
+        # задаётся явно (v0 против v1)
+        parent = str(spec.get("parent") or cands[fixed].get("parent") or "base")
+        if parent not in cands:
+            raise SystemExit(f"parent {parent!r} нет в пуле кандидатов роли {role}: {POOL}")
+        why = "назначен спецификацией" if spec.get("parent") else "родитель дооцениваемого кандидата"
+    measure = bool(spec.get("measure"))
+    if measure and not fixed:
+        raise SystemExit("measure: только вместе с candidate — замер известного текста; новый кандидат без вердикта не остаётся")
     pack, notes, stat = trace_pack(table, role, parent, int(spec.get("traces", 4)))
     base = {"role": role, "parent": parent, "parent_why": why, "traces": [t["run"] for t in pack], "notes": notes,
             "grader": corpus_report(table).splitlines()[-1],  # надёжность оценщика видна рядом с вердиктом
@@ -2916,11 +3084,12 @@ def exchange_evolve(run):
     # train: артефакты трасс родителя (и при дооценке кандидата: его родитель известен, трассы — его);
     # трасс нет — всё найдено или наблюдений нет — все train-артефакты таблицы
     train = list(dict.fromkeys(t["artifact"] for t in pack)) or [
-        a for a, r in table["artifacts"].items() if r.get("split", "train") != "holdout"]
-    holdout = [a for a, r in table["artifacts"].items() if r.get("split") == "holdout"][:max(0, int(spec.get("holdout", 1)))]
-    if spec.get("evaluate") and not train and not holdout:
+        a for a, r in table["artifacts"].items() if split_of(r) == "train"]
+    holdout = [a for a, r in table["artifacts"].items() if split_of(r) == "holdout"][:max(0, int(spec.get("holdout", 1)))]
+    real = real_artifacts(table, spec)  # третий набор: настоящий дифф, только когда спецификация его назвала
+    if spec.get("evaluate") and not train and not holdout and not real:
         # платить за рефлексию, когда оценивать потом нечего, — деньги на ветер
-        raise SystemExit("оценивать нечего: в таблице нет train-артефактов, а holdout пуст или задан нулём")
+        raise SystemExit("оценивать нечего: в таблице нет train-артефактов, а holdout и real пусты или заданы нулём")
     old = candidate_text(cands[parent]["text"])
     if fixed:
         cid, ref = fixed, cands[fixed]["text"]
@@ -2971,7 +3140,7 @@ def exchange_evolve(run):
     if not spec.get("evaluate"):
         return finish(run, "Эволюция роли", evolve_note(run, {**result, "status": "proposed", "evaluation": []}))
     rows, verdict = [], None
-    for split, names in (("train", train), ("holdout", holdout)):
+    for split, names in (("train", train), ("holdout", holdout), ("real", real)):
         for art in names:
             row = evaluate_pair(run, table, role, seats_of(spec)[0], parent, cid, old, new, art, split)
             if row is None:
@@ -2985,10 +3154,11 @@ def exchange_evolve(run):
             # о лишних находках идут до конца: человек решает, глядя на train вместе с holdout
     status, reasons, doubt = (verdict if run.dry else
                               decide(rows, cid, parent, table, need=need_classes(table, [r["artifact"] for r in rows])))
-    if not run.dry:
+    if not run.dry and not measure:  # замер не переписывает вердикт: у перенесённого в роль текста он уже есть
         set_verdict(cands[cid], {"status": status, "reasons": reasons, "doubt": doubt}, time.strftime("%Y-%m-%d"))
         pool["roles"][role] = limits
         POOL.write_text(dumps(pool), encoding="utf-8")
+    if not run.dry:
         Path(spec.get("scores") or SCORES).write_text(dumps(table), encoding="utf-8")
     return finish(run, "Эволюция роли", evolve_note(run, {**result, "status": status, "reasons": reasons,
                                                           "doubt": doubt, "evaluation": rows}))
@@ -3032,6 +3202,13 @@ def evolve_note(run, result):
         lines += ["", "Лишние — находки S1/S2 вне подсаженных и вне известных неподсаженных дефектов "
                          "(`unplanted` в таблице оценок). Неподсаженные — сколько находок стоит на строках "
                          "известных дефектов вне списка, в среднем на ответ: сигнал тщательности, не условие приёма."]
+        if any(r["split"] == "real" for r in result["evaluation"]):
+            lines += ["", "Сплит real — настоящий дифф с проверенными находками настоящего ревью (`known` в таблице "
+                             "оценок), третий набор сверх train и holdout. Известных находок нельзя потерять; лишние "
+                             "на настоящем диффе — не приговор: их истинность решает человек."]
+        if run.spec.get("measure"):
+            lines += ["", "Только замер (`measure`): вердикт в пул кандидатов не записан — у дооцениваемого текста "
+                             "свой вердикт уже есть. Наблюдения — в таблице оценок."]
     if result.get("reasons"):
         lines += ["", "Почему не принято:", ""] + [f"- {x}" for x in result["reasons"]]
     if any(x.startswith("оценщик не надёжен") for x in result.get("reasons", [])):
@@ -3541,6 +3718,11 @@ def main(argv=None):
     if not isinstance(spec.get("seat_models") or {}, dict) or not all(
             isinstance(v, str) and v for v in (spec.get("seat_models") or {}).values()):
         raise SystemExit('seat_models: объект вида {"место": "модель"} — модель места на этот запуск')
+    if not isinstance(spec.get("seat_flags") or {}, dict) or not all(
+            isinstance(v, list) and all(isinstance(x, str) and x and not re.search(r"\s", x) for x in v)
+            for v in (spec.get("seat_flags") or {}).values()):
+        raise SystemExit('seat_flags: объект вида {"место": ["--флаг", "значение"]} — дополнительные аргументы '
+                         "команды места на этот запуск, каждый элемент — один аргумент без пробелов")
     if a.cmd == "review" and a.root:
         spec["review_root"] = str(Path(a.root).resolve())
     if a.cmd == "evolve" and a.scores:
