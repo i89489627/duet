@@ -176,6 +176,7 @@ python tools/duet/duet.py apply --candidate vN          # перенос кан�
 | [`duet/research/`](duet/research/) | Сканы исследований и внешних источников — вход для обменов — и сводки по их итогам |
 | [`duet/memory/`](duet/memory/README.md) | Общая память с атрибуцией: датированная строка, вывод, якорь |
 | [`duet/lessons.md`](duet/lessons.md), [`duet/quota.json`](duet/quota.json) | Уроки проекта; снимок остатков квот, который вписывает человек |
+| [`duet/history.md`](duet/history.md) | Датированный журнал раундов: что сделано, что найдено, что осталось |
 | [`tools/duet/duet.py`](tools/duet/duet.py) | Дирижёр: около 3500 строк на стандартной библиотеке Python |
 | [`tools/duet/seats.json`](tools/duet/seats.json) | Конфиг мест: команды, лимиты, модели, классы ролей |
 | [`tools/duet/tests/`](tools/duet/tests/) | Тесты дирижёра на мок-местах |

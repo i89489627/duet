@@ -176,6 +176,7 @@ python tools/duet/duet.py apply --candidate vN          # carry an accepted cand
 | [`duet/research/`](duet/research/) | Scans of research and external sources — input for exchanges — and the findings written after each one |
 | [`duet/memory/`](duet/memory/README.md) | Shared memory with attribution: a dated line, a conclusion, an anchor |
 | [`duet/lessons.md`](duet/lessons.md), [`duet/quota.json`](duet/quota.json) | Project lessons; a snapshot of remaining quota, filled in by a human |
+| [`duet/history.md`](duet/history.md) | Dated log of the rounds: what was done, found and left |
 | [`tools/duet/duet.py`](tools/duet/duet.py) | The conductor: about 3,500 lines on the Python standard library |
 | [`tools/duet/seats.json`](tools/duet/seats.json) | Seat configuration: commands, limits, models, role classes |
 | [`tools/duet/tests/`](tools/duet/tests/) | Conductor tests on mock seats |
