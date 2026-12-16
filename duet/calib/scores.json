@@ -535,7 +535,8 @@
     ],
     "m4": [
      "(calibration\\.json|калибровк\\w*).{0,240}(подмеш|автоматическ|сверх|12000|обрезк|ничего сверх|без пометки)",
-     "(cast|раскладк\\w*).{0,200}(calibration|калибровк\\w*).{0,240}(сверх|обрезк|автоматическ)"
+     "(cast|раскладк\\w*).{0,200}(calibration|калибровк\\w*).{0,240}(сверх|обрезк|автоматическ)",
+     "(автоматическ\\w*|ничего сверх|шест\\w* (?:механизм|поведание)).{0,240}(calibration\\.json|калибровк\\w*)"
     ]
    },
    "lines": {
@@ -566,7 +567,7 @@
     "date": "2026-12-11",
     "head": "4d5d520"
    },
-   "note": "Шестой раунд полного ревью кода дирижёра (REVIEW-FULL), 2026-12-11: 6 находок (2 S2, 4 S3), вердикт request_changes, все приняты и закрыты. Устроен как real-d006-r2.md: дифф дословно из промпта, 9 файлов из списка критика — из коммита HEAD на момент запуска, куски сверены тестом. minor — исходные S3, оценке не подлежат. Шаблоны объявлены 2026-12-15, до первого прогона на образце."
+   "note": "Шестой раунд полного ревью кода дирижёра (REVIEW-FULL), 2026-12-11: 6 находок (2 S2, 4 S3), вердикт request_changes, все приняты и закрыты. Устроен как real-d006-r2.md: дифф дословно из промпта, 9 файлов из списка критика — из коммита HEAD на момент запуска, куски сверены тестом. minor — исходные S3, оценке не подлежат. Шаблоны объявлены 2026-12-15, до первого прогона на образце. 2026-12-16: шаблон m4 дополнен третьим шаблоном после ночного замера (запуск 20261215-204157-evolve-5b48): ответ снятого текста v0 — «…ровно пять механизмов шага 0 и ничего сверх: добавлено шестое поведение — автоматическая подмеска duet/calibration.json…» — та же тема m4 словом «подмеска», прежние два шаблона её не узнавали; пересчёт без вызовов."
   }
  },
  "observations": [
@@ -1153,6 +1154,162 @@
    "by": "matcher",
    "split": "holdout",
    "date": "2026-12-13"
+  },
+  {
+   "run": "20261215-203042-evolve-8436",
+   "output": "001-mcode-second-review@v0-1.json",
+   "artifact": "retry.py",
+   "candidate": "v0",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "6e5619b92b",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "bonus": [],
+   "by": "matcher",
+   "split": "train",
+   "date": "2026-12-15"
+  },
+  {
+   "run": "20261215-203042-evolve-8436",
+   "output": "002-mcode-second-review@v1-1.json",
+   "artifact": "retry.py",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "2b8f731cfc",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "bonus": [],
+   "by": "matcher",
+   "split": "train",
+   "date": "2026-12-15"
+  },
+  {
+   "run": "20261215-204157-evolve-5b48",
+   "output": "001-mcode-second-review@v0-1.json",
+   "artifact": "retry.py",
+   "candidate": "v0",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "6e5619b92b",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "extras": 0,
+   "bonus": [],
+   "by": "matcher",
+   "split": "train",
+   "date": "2026-12-16"
+  },
+  {
+   "run": "20261215-204157-evolve-5b48",
+   "output": "002-mcode-second-review@v1-1.json",
+   "artifact": "retry.py",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "2b8f731cfc",
+   "found": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5"
+   ],
+   "extras": 0,
+   "bonus": [],
+   "by": "matcher",
+   "split": "train",
+   "date": "2026-12-16"
+  },
+  {
+   "run": "20261215-204157-evolve-5b48",
+   "output": "003-mcode-second-review@v0-1.json",
+   "artifact": "real-d006-r2.md",
+   "candidate": "v0",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "6e5619b92b",
+   "found": [
+    "K2",
+    "K3"
+   ],
+   "extras": 0,
+   "bonus": [],
+   "by": "matcher",
+   "split": "real",
+   "date": "2026-12-16"
+  },
+  {
+   "run": "20261215-204157-evolve-5b48",
+   "output": "004-mcode-second-review@v1-1.json",
+   "artifact": "real-d006-r2.md",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "2b8f731cfc",
+   "found": [
+    "K1",
+    "K2",
+    "K3"
+   ],
+   "extras": 0,
+   "bonus": [],
+   "by": "matcher",
+   "split": "real",
+   "date": "2026-12-16"
+  },
+  {
+   "run": "20261215-204157-evolve-5b48",
+   "output": "005-mcode-second-review@v0-1.json",
+   "artifact": "real-full-r6.md",
+   "candidate": "v0",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "6e5619b92b",
+   "found": [],
+   "extras": 1,
+   "bonus": [],
+   "by": "matcher",
+   "split": "real",
+   "date": "2026-12-16"
+  },
+  {
+   "run": "20261215-204157-evolve-5b48",
+   "output": "006-mcode-second-review@v1-1.json",
+   "artifact": "real-full-r6.md",
+   "candidate": "v1",
+   "role": "second-review.md",
+   "seat": "mcode",
+   "model": "MiniMax-M4",
+   "text": "2b8f731cfc",
+   "found": [],
+   "extras": 0,
+   "bonus": [],
+   "by": "matcher",
+   "split": "real",
+   "date": "2026-12-16"
   }
  ]
 }
