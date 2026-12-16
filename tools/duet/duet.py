@@ -532,7 +532,7 @@ SECRET_PATTERNS = [
     r"\beyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}",
     r"(?:(?i:\b(?:api[_-]?key|token|password|secret|authorization)\b)"
     r"|\b[A-Z0-9]+(?:_[A-Z0-9]+)*_(?:API_?KEY|TOKEN|PASSWORD|PASSWD|SECRET|AUTH|ACCESS_KEY|PRIVATE_KEY))"
-    r"\s*[:=]\s*['\"]?[A-Za-z0-9_\-./+=]{16,}",
+    r"[\"']?\s*[:=]\s*['\"]?[A-Za-z0-9_\-./+=]{16,}",  # закрывающая кавычка имени ключа: JSON, словарь, YAML с кавычками
     r"\b[a-z][a-z0-9+.\-]*://[^\s/:@'\"]{1,64}:[^\s/:@'\"]{8,}@",
 ]
 SECRET_RE = re.compile("|".join(SECRET_PATTERNS))

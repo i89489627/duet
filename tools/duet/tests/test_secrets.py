@@ -49,6 +49,16 @@ class SecretForms(unittest.TestCase):
                      "token: 12345", "skill_dependencies_of_the_role", "Cyrillic_токенов: 1234567890abcdef"]:
             self.assertEqual(duet.scrub(text), (text, 0), text)
 
+    def test_quoted_key_is_masked_like_bare_one(self):
+        """JSON, словарь Python и YAML с кавычками пишут имя ключа в кавычках: между именем и
+        разделителем стоит закрывающая кавычка. До правки такие строки не маскировались (0 совпадений
+        исполнением) — нашла роль v0 в замере на настоящем образце REVIEW-FULL, 2026-12-16."""
+        for text in ['"api' + '_key": "' + "y" * 24 + '"', "{'to" + "ken': '" + "z" * 20 + "'}",
+                     "'MY_SERV" + "ICE_TOKEN': '" + "q" * 18 + "'"]:
+            clean, n = duet.scrub("{" + text + "}")
+            self.assertEqual((n, "<masked>" in clean), (1, True), text[:8])
+            self.assertEqual(duet.secret_hits("{" + text + "}"), [(1, 4)])
+
 
 class SecretScan(unittest.TestCase):
     def setUp(self):
