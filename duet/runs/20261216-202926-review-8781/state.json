@@ -1,0 +1,13 @@
+{
+ "argv": [
+  "review",
+  "--spec",
+  "duet/specs/CAL-ptc.json",
+  "--author",
+  "zcode",
+  "--critic",
+  "mcode"
+ ],
+ "started": 1797442166.6548796,
+ "dry": false
+}

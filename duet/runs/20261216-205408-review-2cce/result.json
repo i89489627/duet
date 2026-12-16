@@ -1,0 +1,12 @@
+{
+ "author": "zcode",
+ "critic": "mcode",
+ "artifact": "duet/specs/REVIEW-D-013.material.md",
+ "status": "rework",
+ "red": [
+  "tests"
+ ],
+ "findings": 0,
+ "reason": "красные проверки: критик не вызывался",
+ "stop": "completed"
+}

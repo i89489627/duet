@@ -1,0 +1,15 @@
+{
+ "argv": [
+  "review",
+  "--spec",
+  "duet/specs/REVIEW-TRAIN2.json",
+  "--author",
+  "zcode",
+  "--critic",
+  "mcode",
+  "--artifact",
+  "duet/specs/REVIEW-TRAIN2.material.md"
+ ],
+ "started": 1797445200.4489443,
+ "dry": false
+}
