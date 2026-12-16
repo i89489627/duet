@@ -32,6 +32,6 @@
     "max_seconds": 1800
   },
   "checks": [
-    {"id": "tests", "cmd": ["python", "-B", "-m", "unittest", "discover", "-s", "tools/duet/tests", "-t", "."], "watch": ["tools/duet/duet.py", "tools/duet/tests/"]}
+    {"id": "tests", "cmd": ["python", "-B", "-m", "unittest", "discover", "-s", "tools/duet/tests", "-t", "."], "timeout": 900, "watch": ["tools/duet/duet.py", "tools/duet/tests/"]}
   ]
 }
