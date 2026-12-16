@@ -534,6 +534,9 @@ SECRET_PATTERNS = [
     r"|\b[A-Z0-9]+(?:_[A-Z0-9]+)*_(?:API_?KEY|TOKEN|PASSWORD|PASSWD|SECRET|AUTH|ACCESS_KEY|PRIVATE_KEY))"
     r"[\"']?\s*[:=]\s*['\"]?[A-Za-z0-9_\-./+=]{16,}",  # закрывающая кавычка имени ключа: JSON, словарь, YAML с кавычками
     r"\b[a-z][a-z0-9+.\-]*://[^\s/:@'\"]{1,64}:[^\s/:@'\"]{8,}@",
+    # составное имя в кавычках (client_secret, access_token) со значением в кавычках: без кавычек это обычный код
+    r"(?i:\b[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:api_?key|token|password|passwd|secret|auth|access_key|private_key)\b)"
+    r"['\"]\s*[:=]\s*['\"][A-Za-z0-9_\-./+=]{16,}",
 ]
 SECRET_RE = re.compile("|".join(SECRET_PATTERNS))
 
@@ -557,7 +560,7 @@ def secret_hits(text):
 
 
 SECRET_FORMS = ("закрытый ключ", "токен известного вида", "бот Telegram", "JWT",
-                "имя ключа, токена или пароля со значением", "адрес со встроенным паролем")
+                "имя ключа, токена или пароля со значением", "адрес со встроенным паролем", "составное имя ключа в кавычках со значением")
 
 
 def scan_secrets(repo, mode, base=None, tip="HEAD"):
@@ -693,7 +696,7 @@ def diag_summary(diag_dir, run_dir):
     инструменты и какими, сколько длился ход. Формат — CLI MiniMax Code 0.8.5 (замер
     2026-12-15, duet/runs/20261215-051237-review-791e): diagnostics-status.json (modelSteps,
     toolCalls), execution.json (durationMs), progress.jsonl (события по kind; у событий
-    инструментов — имя). В журнале видно, ушёл ли ход в поиск по дереву. Каталога нет — пустой
+    инструментов — имя; вызов считается по событию старта — у CLI 0.8.5 пара tool_started и tool_finished). В журнале видно, ушёл ли ход в поиск по дереву. Каталога нет — пустой
     словарь: диагностику включает ключ diagnostics в конфиге места. Незнакомый формат ходу не
     мешает: сводятся те поля, что нашлись."""
     if not diag_dir.is_dir():
@@ -715,7 +718,7 @@ def diag_summary(diag_dir, run_dir):
                 continue
             kind = str(event.get("kind") or "")
             kinds[kind] = kinds.get(kind, 0) + 1
-            if "tool" in kind.lower():  # имя инструмента — в каком поле ни лежи
+            if "tool" in kind.lower() and kind.endswith(("started", "called")):  # имя инструмента — в каком поле ни лежи
                 name = next((str(event[k]) for k in ("toolName", "tool", "name") if event.get(k)), kind)
                 tools[name] = tools.get(name, 0) + 1
     for key, src, name in (("model_steps", status, "modelSteps"), ("tool_calls", status, "toolCalls"),
@@ -1730,7 +1733,9 @@ def spec_problem(spec, cfg):
         problems += [f"checks[{i}].{k}: неизвестный ключ — дирижёр его не читает" for k in sorted(set(c) - CHECK_KEYS)]
         for k in ("id", "cmd"):
             value = c.get(k)
-            if not ((isinstance(value, str) and value.strip()) or (k == "cmd" and isinstance(value, list) and value)):
+            listed = (k == "cmd" and isinstance(value, list) and all(isinstance(x, str) for x in value)
+                      and "".join(value).strip())  # список команд: каждая часть — строка, и вместе непусто
+            if not ((isinstance(value, str) and value.strip()) or listed):
                 problems.append(f"checks[{i}].{k}: непустая строка")
     if spec.get("risk") is not None and spec["risk"] not in RISKS:
         problems.append(f"risk: T1, T2 или T3 — получено {spec['risk']!r}")
@@ -1738,7 +1743,10 @@ def spec_problem(spec, cfg):
     if st is not None and not isinstance(st, dict):
         problems.append('seats: объект вида {"A": "место", "B": "место"}')
     problems += [f"seats: неизвестное место {v!r} — имена из конфига мест" for v in
-                 sorted({x for x in (st.values() if isinstance(st, dict) else ()) if x not in seats}, key=str)]
+                 sorted({x for x in (st.values() if isinstance(st, dict) else ())
+                         if isinstance(x, str) and x not in seats}, key=str)]
+    problems += [f"seats: имя места — строка, получено {type(x).__name__}" for x in  # список вместо имени — отказ
+                 (st.values() if isinstance(st, dict) else ()) if not isinstance(x, str)]
     return problems
 
 
@@ -3382,8 +3390,10 @@ def evolve_note(run, result):
                              "на настоящем диффе — не приговор: их истинность решает человек."]
         if run.spec.get("measure"):
             lines += ["", "Только замер (`measure`): вердикт в пул кандидатов не записан — у дооцениваемого текста "
-                             "свой вердикт уже есть. Наблюдения — в таблице оценок. Ранний выход «не принял train» "
-                             "на замер не действует: названные наборы оцениваются до конца."]
+                             "свой вердикт уже есть. Наблюдения — в таблице оценок."
+                             + (" Ранний выход «не принял train» на замер не действует: названные наборы "
+                                "оцениваются до конца." if not run.stop_reason else
+                                f" Обмен остановлен ({run.stop_reason}): названные наборы оценены не все.")]
     if result.get("reasons"):
         lines += ["", "Почему не принято:", ""] + [f"- {x}" for x in result["reasons"]]
     if any(x.startswith("оценщик не надёжен") for x in result.get("reasons", [])):
@@ -3969,7 +3979,8 @@ def main(argv=None):
                   + (f", кредиты ≈{cr:.2f}" if cr is not None else ", кредиты неизвестны"))
         if result.get("over_budget"):
             print(f"  внимание: план вне бюджета spec — {result['over_budget']}")
-        print(f"  след сухого прогона: duet/runs/{run.dir.name} — незакоммиченный каталог с пометкой \"dry\" "
+        shown = run.dir.relative_to(Path.cwd()) if run.dir.is_relative_to(Path.cwd()) else run.dir  # путь, где он есть
+        print(f"  след сухого прогона: {shown.as_posix()} — незакоммиченный каталог с пометкой \"dry\" "
               "в state.json; удалить поимённо, когда план прочитан. Каталоги без пометки — улики "
               "оплаченного запуска, их не трогать")
     return 0 if result["status"] in OK or result.get("status") == "dry_run" else 2

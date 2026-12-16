@@ -2,6 +2,7 @@
 
 Запуск из корня репозитория:  python -m unittest discover -s tools/duet/tests -t .
 """
+import ast
 import contextlib
 import datetime
 import io
@@ -34,6 +35,94 @@ PB = {"position": "B: делать Y", "confidence": 0.5,
 HANDOFF = {"summary": "готово", "open_questions": []}
 OK = {"verdict": "approve", "findings": [], "questions": []}
 
+
+
+GETTERS = ("get", "pop", "setdefault")  # обращения к словарю по строковому ключу
+
+
+def _str(node):
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
+def _loop_binds(target, it):
+    """Переменные цикла и строковые константы, которые им даёт литеральный кортеж: {имя: множество};
+    пусто, если итератор не литерал."""
+    if not isinstance(it, (ast.Tuple, ast.List)):
+        return {}
+    rows = [e for e in it.elts if isinstance(e, (ast.Tuple, ast.List))]
+    if isinstance(target, ast.Tuple) and rows and all(len(r.elts) == len(target.elts) for r in rows):
+        return {t.id: {r.elts[k].value for r in rows if _str(r.elts[k])}
+                for k, t in enumerate(target.elts) if isinstance(t, ast.Name)}
+    if isinstance(target, ast.Name):
+        return {target.id: {e.value for e in it.elts if _str(e)}}
+    return {}
+
+
+def keys_read(scope, receiver):
+    """Строковые ключи, которые `scope` читает у объекта `receiver` (имена и атрибуты: spec, run.spec):
+    get/pop/setdefault и индекс. Ключ-переменная засчитывается, только если её кормит литеральный цикл.
+    Возвращает (ключи, нарушения с номерами строк)."""
+    read, bad = set(), []
+
+    def ours(n):  # сам объект или доступ к нему через точку: spec, run.spec, self.spec
+        return (isinstance(n, ast.Name) and n.id in receiver) or (isinstance(n, ast.Attribute) and n.attr in receiver)
+
+    def visit(node, ctx):
+        if isinstance(node, ast.For):
+            ctx = dict(ctx, **_loop_binds(node.target, node.iter))
+        elif isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)):
+            for gen in node.generators:
+                ctx = dict(ctx, **_loop_binds(gen.target, gen.iter))
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                and node.func.attr in GETTERS and node.args and ours(node.func.value):
+            key = node.args[0]
+            if _str(key):
+                read.add(key.value)
+            elif isinstance(key, ast.Name) and ctx.get(key.id):
+                read.update(ctx[key.id])
+            else:
+                bad.append((node.lineno, "ключ — не строка и не переменная литерального цикла"))
+        elif isinstance(node, ast.Subscript) and ours(node.value):
+            key = node.slice
+            if _str(key):
+                read.add(key.value)
+            elif isinstance(key, ast.Name) and ctx.get(key.id):
+                read.update(ctx[key.id])
+            else:
+                bad.append((node.lineno, "индекс — не строка и не переменная литерального цикла"))
+        elif isinstance(node, ast.keyword) and node.arg is None and ours(node.value):
+            bad.append((node.lineno, "распаковка **"))
+        for child in ast.iter_child_nodes(node):
+            visit(child, ctx)
+
+    visit(scope, {})
+    return read, bad
+
+
+def _is_spec_checks(it):
+    """Итератор даёт проверки спецификации: spec.get("checks") или spec["checks"]."""
+    it = it.body if isinstance(it, ast.IfExp) else it
+    return (isinstance(it, ast.Call) and isinstance(it.func, ast.Attribute) and it.func.attr == "get"
+            and it.args and _str(it.args[0]) and it.args[0].value == "checks") or \
+        (isinstance(it, ast.Subscript) and getattr(it.value, "id", getattr(it.value, "attr", None)) == "spec"
+         and _str(it.slice) and it.slice.value == "checks")
+
+
+def check_loops(fn):
+    """Циклы функции, идущие по проверкам спецификации: [(охват, имена переменных элемента)] — прямо по
+    spec.get("checks") или по переменной, которой эта же функция присвоила проверки спецификации."""
+    named = any(isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "checks" for t in n.targets)
+                and any(_is_spec_checks(x) for x in ast.walk(n.value)) for n in ast.walk(fn))
+    loops = [(n, n.target, n.iter) for n in ast.walk(fn) if isinstance(n, ast.For)] + \
+        [(n, g.target, g.iter) for n in ast.walk(fn) for g in getattr(n, "generators", [])]
+    out = []
+    for scope, target, it in loops:
+        if isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id == "enumerate" and it.args:
+            it = it.args[0]
+        if _is_spec_checks(it) or (isinstance(it, ast.Name) and it.id == "checks" and named):
+            out.append((scope, tuple(t.id for t in (target.elts if isinstance(target, ast.Tuple) else [target])
+                                     if isinstance(t, ast.Name))))
+    return out
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -1603,7 +1692,9 @@ class DryRun(Base):
         with contextlib.redirect_stdout(buf):
             rc = duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q, "--dry-run"])
         self.assertEqual(rc, 0)
-        self.assertIn("след сухого прогона: duet/runs/", buf.getvalue())
+        dry_dir = sorted(self.runs.iterdir())[-1]
+        self.assertIn(f"след сухого прогона: {dry_dir.as_posix()} —", buf.getvalue())  # путь, где он есть (F7)
+        self.assertIs(json.loads((dry_dir / "state.json").read_text(encoding="utf-8"))["dry"], True)
         self.assertIn('пометкой "dry" в state.json; удалить поимённо', buf.getvalue())
         self.steps(J(PA), J(PB))
         buf = io.StringIO()
@@ -1611,6 +1702,8 @@ class DryRun(Base):
             rc = duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q])
         self.assertEqual(rc, 0)
         self.assertNotIn("след сухого прогона", buf.getvalue())
+        paid = [d for d in self.runs.iterdir() if d != dry_dir]
+        self.assertIs(json.loads((paid[0] / "state.json").read_text(encoding="utf-8"))["dry"], False)  # улика оплаченного
 
 
 class Credits(Base):
@@ -2445,7 +2538,8 @@ class SeatFlags(Base):
 
     def test_diagnostics_directory_per_turn(self):
         """Формат — CLI MiniMax Code 0.8.5 (замер 2026-12-15): шаги модели, вызовы инструментов,
-        события по видам с именами инструментов, длительность. Незнакомый формат ходу не мешает."""
+        события по видам с именами инструментов — вызов считается один раз, по событию старта;
+        длительность. Незнакомый формат ходу не мешает."""
         self.cfg["seats"]["A"]["diagnostics"] = True
         run, _ = self.call()
         rec = run.calls[-1]
@@ -2453,7 +2547,7 @@ class SeatFlags(Base):
         self.assertGreater(got.pop("bytes"), 0)
         self.assertEqual(got, {"dir": "diagnostics/001-A-second-review", "files": 3, "model_steps": 2, "tool_calls": 1,
                                "complete": True, "seconds": 1.5,
-                               "events": {"model_phase_started": 1, "tool_called": 1}, "tools": {"read": 1}})
+                               "events": {"model_phase_started": 1, "tool_started": 1, "tool_finished": 1}, "tools": {"read": 1}})
         self.assertTrue((run.dir / "diagnostics" / "001-A-second-review" / "progress.jsonl").is_file())
         odd = run.dir / "diagnostics" / "odd"  # другой версии CLI: сводятся каталог и размер, остальное не выдумывается
         odd.mkdir()
@@ -3887,7 +3981,7 @@ class Evolve(Base):
         self.assertEqual(len(json.loads(self.table_path.read_text(encoding="utf-8"))["observations"]), 4)
 
     def test_measure_is_not_cut_short_by_the_train_gate(self):
-        """Без выигрыша на train вердикт-обмен останавливается, не оплачивая следующий набор; замеру
+        """Без выигрыша на train вердикт-обмен останавливается, не оплачивая следующий набор (test_no_gain_on_train_rejects_before_paying_for_holdout); замеру
         останавливаться нечего — вердикта у него нет, и названные наборы оплачиваются в любом случае."""
         self.retired_pair()
         self.spec.update(candidate="v1", parent="v0", holdout=0, real=1, measure=True)
@@ -3897,6 +3991,8 @@ class Evolve(Base):
         self.assertEqual([(r["artifact"], r["split"]) for r in res["evaluation"]],
                          [("a.py", "train"), ("r.diff.md", "real")])
         self.assertEqual(len(run.calls), 4)
+        self.assertIn("Ранний выход «не принял train» на замер не действует: названные наборы оцениваются до конца.",
+                      (run.dir / "evolve.md").read_text(encoding="utf-8"))  # обещание — только у дошедшего до конца замера (F9)
         self.assertEqual(res["reasons"], ["ни на одном train-артефакте не найден новый дефект"])
         self.assertEqual(self.pool()["v1"], {"text": self.new, "parent": "base", "status": "applied"})
 
@@ -3976,6 +4072,11 @@ class SpecCheck(Base):
             checks=[{"id": "t", "cmd": "true"}, {"id": "u", "cmd": "true", "expect_exitt": 1}]))
         self.assertEqual(duet.spec_problem({"goal": "ok"}, self.cfg), [])  # без budget, checks и risk — умолчания
         self.assertEqual(duet.spec_problem([1], self.cfg), ["спецификация: объект JSON"])
+        for cmd in ([""], ["  "], [1]):  # список команд: каждая часть — строка, и вместе непусто (ревью D-013, F2)
+            self.assertIn("checks[1].cmd: непустая строка", self.refuse(checks=[{"id": "t", "cmd": cmd}]))
+        self.assertEqual(duet.spec_problem({"checks": [{"id": "t", "cmd": ["python", "-V"]}]}, self.cfg), [])
+        self.assertIn("seats: имя места — строка, получено list",  # список вместо имени — отказ, не трассировка (F4)
+                     self.refuse(seats={"A": ["mcode"]}))
 
     def test_merge_is_refused_and_the_template_does_not_carry_it(self):
         """merge был в шаблоне, но код его не читал: в master интеграция — релиз вне запуска. Молча принять
@@ -4013,15 +4114,38 @@ class SpecCheck(Base):
                 self.assertEqual(duet.spec_problem(spec, cfg), [])
 
     def test_spec_keys_match_the_source(self):
-        """Закрытый перечень — не второй источник истины: тест выводит читаемые ключи из исходника
-        дирижёра. Новый spec.get("ключ") без записи в перечень отклонял бы валидную спецификацию."""
-        src = (HERE.parent / "duet.py").read_text(encoding="utf-8")
-        read = set(re.findall(r"""\bspec(?:\.get\(\s*|[\['])["']([a-z_0-9]+)["']""", src))
-        loop = re.search(r"for key, title in \(\((.+?)\)\):", src)  # требования и ограничения читаются в цикле
-        read |= set(re.findall(r"""["']([a-z_]+)["']""", loop.group(1)))
+        """Закрытый перечень — не второй источник истины: тест разбирает исходник дирижёра деревом (ast)
+        и собирает ключи, которые код читает у спецификации: get, pop, setdefault и индекс. Ключ-переменная
+        засчитывается, только если её кормит литеральный цикл, иначе обращение уйдёт от перечня; распаковка
+        **spec запрещена. Регулярное выражение видело лишь spec.get("ключ") и один заголовок цикла (ревью
+        D-013, F3). Тем же способом сверяются ключи бюджета и ключи элемента checks."""
+        tree = ast.parse((HERE.parent / "duet.py").read_text(encoding="utf-8"))
+        read, bad = keys_read(tree, ("spec",))
+        self.assertEqual(bad, [])
         self.assertEqual(duet.SPEC_KEYS, frozenset(read))
         self.assertEqual(duet.SPEC_META, frozenset(("id",)))
+        consts = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+        self.assertEqual(duet.BUDGET_KEYS, {c for c in consts if re.fullmatch(r"max_(?:calls|seconds|tokens(?:_5h|_7d)?)", c)})
+        cread = set()
+        for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+            for scope, var in check_loops(fn):
+                got, why = keys_read(scope, var)
+                self.assertEqual(why, [])
+                cread |= got
+        self.assertEqual(duet.CHECK_KEYS, cread)
+        # детектор видит то, ради чего он сделан: посаженные нарушения на маленьких фрагментах
+        planted = ast.parse("def f(spec, name):\n    spec.pop('x')\n    y = spec[name]\n    g(**spec)\n")
+        self.assertEqual(keys_read(planted, ("spec",)),
+                         ({"x"}, [(3, "индекс — не строка и не переменная литерального цикла"), (4, "распаковка **")]))
+        fed = ast.parse("def f(spec):\n    for key, title in (('a', 'A'), ('b', 'B')):\n        spec.get(key)\n")
+        self.assertEqual(keys_read(fed, ("spec",)), ({"a", "b"}, []))
 
+    def test_readme_names_every_spec_key(self):
+        """Отказ отсылает к таблице «Ключи спецификации» duet/README.md — каждый разрешённый ключ в ней назван."""
+        text = (HERE.parents[2] / "duet" / "README.md").read_text(encoding="utf-8")
+        table = text.split("### Ключи спецификации", 1)[1].split("\n### ", 1)[0]
+        for key in sorted(duet.SPEC_KEYS | duet.SPEC_META):
+            self.assertIn(f"`{key}`", table, key)
 
 if __name__ == "__main__":
     unittest.main()

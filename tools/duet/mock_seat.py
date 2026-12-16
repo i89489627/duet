@@ -19,7 +19,7 @@ def main():
         box.mkdir(parents=True, exist_ok=True)
         for name, text in (("diagnostics-status.json", '{"modelSteps": 2, "toolCalls": 1, "diagnosticsComplete": true}\n'),
                            ("execution.json", '{"status": "succeeded", "durationMs": 1500}\n'),
-                           ("progress.jsonl", '{"kind": "model_phase_started"}\n{"kind": "tool_called", "toolName": "read"}\n')):
+                           ("progress.jsonl", '{"kind": "model_phase_started"}\n{"kind": "tool_started", "toolName": "read"}\n{"kind": "tool_finished", "toolName": "read"}\n')):
             (box / name).write_bytes(text.encode("utf-8"))  # байты: на Windows текстовый режим дал бы CRLF
     plan = Path(os.environ["DUET_MOCK_PLAN"])
     idx = Path(str(plan) + ".idx")

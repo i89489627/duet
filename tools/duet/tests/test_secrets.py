@@ -60,6 +60,19 @@ class SecretForms(unittest.TestCase):
             self.assertEqual(duet.secret_hits("{" + text + "}"), [(1, 4)])
 
 
+    def test_compound_key_in_quotes_is_masked_and_ordinary_text_is_not(self):
+        """Составные имена в нижнем регистре (client_secret, access_token) маскировщик узнавал только
+        в верхнем регистре (ревью D-013, F1); здесь же — обратная сторона закрывающей кавычки: обычный
+        текст с именем ключа остаётся чистым (F12)."""
+        for text in ['"client' + '_secret": "' + "y" * 24 + '"', "{'access" + "_token': '" + "z" * 20 + "'}"]:
+            clean, n = duet.scrub("{" + text + "}")
+            self.assertEqual((n, "<masked>" in clean), (1, True), text[:8])
+            self.assertEqual(duet.secret_hits("{" + text + "}"), [(1, 6)])
+        for text in ['"to' + 'ken": "abc"', "client_secret = self.clean_password", "the to" + "ken's value is here",
+                     '"re' + 'fresh_token": "short value with spaces"']:
+            self.assertEqual(duet.scrub(text), (text, 0), text)
+
+
 class SecretScan(unittest.TestCase):
     def setUp(self):
         self.repo = pathlib.Path(tempfile.mkdtemp(prefix="duet-secrets-"))
