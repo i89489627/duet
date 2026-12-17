@@ -45,22 +45,30 @@ def _str(node):
 
 
 def _loop_binds(target, it):
-    """Переменные цикла и строковые константы, которые им даёт литеральный кортеж: {имя: множество};
-    пусто, если итератор не литерал."""
+    """Переменные цели и строковые константы, которые им даёт литеральный кортеж: {имя: множество};
+    пусто, если итератор не литеральный кортеж/список или хотя бы один его элемент (включая элементы
+    кортежных строк) — не строковая константа: звёздочка, имя и т. п. (ревью REVIEW-FIXES3, M4/F5)."""
     if not isinstance(it, (ast.Tuple, ast.List)):
         return {}
-    rows = [e for e in it.elts if isinstance(e, (ast.Tuple, ast.List))]
-    if isinstance(target, ast.Tuple) and rows and all(len(r.elts) == len(target.elts) for r in rows):
-        return {t.id: {r.elts[k].value for r in rows if _str(r.elts[k])}
+    if isinstance(target, ast.Tuple):
+        if not it.elts or not all(isinstance(r, (ast.Tuple, ast.List))
+                                  and len(r.elts) == len(target.elts)
+                                  and all(_str(e) for e in r.elts) for r in it.elts):
+            return {}
+        rows = it.elts
+        return {t.id: {r.elts[k].value for r in rows}
                 for k, t in enumerate(target.elts) if isinstance(t, ast.Name)}
     if isinstance(target, ast.Name):
-        return {target.id: {e.value for e in it.elts if _str(e)}}
+        if not all(_str(e) for e in it.elts):
+            return {}
+        return {target.id: {e.value for e in it.elts}}
     return {}
 
 
 def _loop_ctx(ctx, target, it):
-    """Контекст после цикла: нелитеральный итератор затеняет имена цели — прежняя связь имени
-    с литералом не переживает for key in windows (ревью REVIEW-FIXES2, M4/F3)."""
+    """Контекст для тела цикла и операторов после него: литеральный кортеж привязывает имена цели
+    к строкам, а нелитеральный (или с нестроковыми элементами) затеняет их — прежняя связь имени
+    с литералом не переживает for key in windows (ревью REVIEW-FIXES2, M4/F3; REVIEW-FIXES3, M4/F5)."""
     binds = _loop_binds(target, it)
     if binds:
         return dict(ctx, **binds)
@@ -94,15 +102,31 @@ def keys_read(scope, receiver):
         return (isinstance(n, ast.Name) and n.id in receiver) or (isinstance(n, ast.Attribute) and n.attr in receiver)
 
     def visit(node, ctx):
+        incoming = ctx
         if isinstance(node, ast.For):
             if ours(node.iter):  # перебор объекта целиком, а не чтение ключа (ревью REVIEW-FIXES2, M4/F4)
                 bad.append((node.lineno, "чтение объекта целиком"))
-            ctx = _loop_ctx(ctx, node.target, node.iter)
-        elif isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)):
+            post = _loop_ctx(ctx, node.target, node.iter)
+            c = post
+            for stmt in node.body:
+                c = visit(stmt, c)
+            end_body = c
+            for stmt in node.orelse:
+                c = visit(stmt, c)
+            body_stmts = set(node.body) | set(node.orelse)
+            for child in ast.iter_child_nodes(node):
+                if child not in body_stmts:
+                    visit(child, incoming)
+            return end_body
+        if isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)):
+            c = ctx
             for gen in node.generators:
                 if ours(gen.iter):
                     bad.append((node.lineno, "чтение объекта целиком"))
-                ctx = _loop_ctx(ctx, gen.target, gen.iter)
+                c = _loop_ctx(c, gen.target, gen.iter)
+            for child in ast.iter_child_nodes(node):
+                visit(child, c)
+            return incoming
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
                 and node.func.attr in GETTERS and isinstance(node.func.value, ast.Call) \
                 and isinstance(node.func.value.func, ast.Attribute) \
@@ -143,8 +167,26 @@ def keys_read(scope, receiver):
         elif isinstance(node, ast.Dict):  # {**spec} — то же чтение всех ключей (ревью REVIEW-FIXES, F9)
             bad.extend((node.lineno, "распаковка **") for k, v in zip(node.keys, node.values)
                        if k is None and ours(v))
+        body = getattr(node, "body", None)
+        if isinstance(body, list):
+            c = ctx
+            seen = set()
+            for stmt in body:
+                seen.add(stmt)
+                c = visit(stmt, c)
+            for attr in ("orelse", "finalbody"):
+                part = getattr(node, attr, None)
+                if isinstance(part, list):
+                    for stmt in part:
+                        seen.add(stmt)
+                        c = visit(stmt, c)
+            for child in ast.iter_child_nodes(node):
+                if child not in seen:
+                    visit(child, incoming)
+            return c
         for child in ast.iter_child_nodes(node):
             visit(child, ctx)
+        return ctx
 
     visit(scope, {})
     return read, bad
@@ -4255,13 +4297,17 @@ class SpecCheck(Base):
             r, _ = keys_read(scope, var)
             got2 |= r
         self.assertEqual(got2, {"slow"})
-        shadow = ast.parse("def f(spec, windows):\n"  # второй цикл затеняет key (ревью REVIEW-FIXES2, M4, F3)
-                           "    for key in ('5h', '7d'):\n"
-                           "        spec.get(key)\n"
-                           "    for key in windows:\n"
-                           "        spec.get(key)\n")
-        self.assertEqual(keys_read(shadow, ("spec",)),
-                         ({"5h", "7d"}, [(5, "ключ — не строка и не переменная литерального цикла")]))
+        nested = ast.parse(  # внутренний нелитеральный цикл затеняет key и после себя (ревью REVIEW-FIXES3, M4/F2)
+            "def f(spec, windows):\n"
+            "    for key in ('5h', '7d'):\n"
+            "        spec.get(f'max_tokens_{key}')\n"
+            "        for key in windows:\n"
+            "            spec.get(f'max_tokens_{key}')\n"
+            "    spec.get(f'max_tokens_{key}')\n")
+        self.assertEqual(keys_read(nested, ("spec",)),
+                         ({"max_tokens_5h", "max_tokens_7d"},
+                          [(4, "ключ — не строка и не переменная литерального цикла"),
+                           (5, "ключ — не строка и не переменная литерального цикла")]))
         chain = ast.parse("def f(self, run):\n"  # чтения по цепочке (ревью REVIEW-FIXES2, M4, F4)
                           "    self.spec['budget']['max_tokens_30d']\n"
                           "    run.spec.get('budget', {}).get('max_tokens_30d')\n")
