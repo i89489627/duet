@@ -1,0 +1,15 @@
+{
+ "argv": [
+  "review",
+  "--spec",
+  "duet/specs/REVIEW-FIXES2.json",
+  "--author",
+  "zcode",
+  "--critic",
+  "mcode",
+  "--artifact",
+  "duet/specs/REVIEW-FIXES2.material.md"
+ ],
+ "started": 1797535008.596064,
+ "dry": false
+}

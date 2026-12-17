@@ -1,0 +1,71 @@
+{
+ "author": "zcode",
+ "critic": "mcode",
+ "artifact": "duet/specs/REVIEW-FIXES2.material.md",
+ "status": "rework",
+ "verdicts": [
+  "request_changes"
+ ],
+ "passes": 1,
+ "findings": 3,
+ "blocking": [
+  "F1"
+ ],
+ "unverified": [],
+ "unverified_why": {},
+ "questions": [
+  {
+   "id": "Q1",
+   "text": "Q3 (строка 92) утверждает суммы 36 и 27 по журналам `20261216-202926` и `20261216-203449`, но сами журналы или сводка в материал не включены. Чем подтверждаются эти числа?",
+   "anchor": "duet/reviews/D-013-decisions.md:92",
+   "anchor_ok": true,
+   "flags": [],
+   "pass": 1
+  },
+  {
+   "id": "Q2",
+   "text": "Подтверждено ли, что переименование `b` → `budget` не задело одноимённые локали других функций? В материале показаны только `budget_left` и `dry_over_budget`, остальной файл не приведён.",
+   "anchor": "duet/reviews/D-013-decisions.md:78",
+   "anchor_ok": true,
+   "flags": [],
+   "pass": 1
+  }
+ ],
+ "findings_detail": [
+  {
+   "severity": "S2",
+   "anchor": "tools/duet/duet.py:535",
+   "claim": "В обеих кавычкованных ветках (строка 535 и парная 539) после требования закрывающей кавычки оставлен узкий класс `[A-Za-z0-9_\\-./+=]`; значение в кавычках с любым другим знаком без пробела теперь не даёт совпадения вовсе: например, `{\"password\": \"aaaaaaaaaaaaaaaaaaaa!\"}` вернёт `(текст, 0)`, тогда как до правки маскировалась хотя бы часть значения. Требование F5 исключало только значения с пробелом; пароли с `!`, `@`, `~` и т.п. — обычный случай, поэтому это регрессия маскирования.",
+   "fix": "Разрешить в кавычкованном значении любые символы, кроме кавычки и пробела (например, `[^'\"\\s]{16,}`) в обеих ветках, сохранив обязательную закрывающую кавычку; добавить положительный тест со знаком пунктуации и оставить отрицательный тест с пробелом.",
+   "anchor_ok": true,
+   "anchor_why": null,
+   "pass": 1,
+   "id": "F1",
+   "blocking": true
+  },
+  {
+   "severity": "S3",
+   "anchor": "tools/duet/tests/test_duet.py:4134",
+   "claim": "Наборы отказов для `cmd` (строки 4131 и 4134) не содержат пустой список `[]` — а это единственный случай, для которого нужна вторая часть условия `\"\".join(value).strip()` в `duet.py:1737` (`all()` по пустому списку истинно). Если проверку склейки убрать, все тесты F1 останутся зелёными, а `cmd: []` будет принят.",
+   "fix": "Добавить `[]` в отказные случаи `cmd` с проверкой `checks[1].cmd: непустая строка`.",
+   "anchor_ok": true,
+   "anchor_why": null,
+   "pass": 1,
+   "id": "F2",
+   "blocking": false
+  },
+  {
+   "severity": "S3",
+   "anchor": "tools/duet/tests/test_duet.py:67",
+   "claim": "`_fstring_keys` принимает любой `ast.FormattedValue` с `ast.Name`, не проверяя `conversion` и `format_spec`: ключ `budget.get(f\"max_tokens_{key!r}\")` или `f\"max_tokens_{key:>8}\"` детектор развернёт в `max_tokens_5h`/`max_tokens_7d` и не пометит нарушением, хотя фактический ключ другой. Это ложное зачисление ключа в `BUDGET_KEYS` вместо ветки `bad`.",
+   "fix": "В ветке FormattedValue требовать `part.conversion == -1` и `part.format_spec is None`, иначе возвращать `None`; добавить посаженный фрагмент с `!r` или непустым форматом.",
+   "anchor_ok": true,
+   "anchor_why": null,
+   "pass": 1,
+   "id": "F3",
+   "blocking": false
+  }
+ ],
+ "critic_wrote": [],
+ "stop": "completed"
+}
