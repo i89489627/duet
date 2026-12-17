@@ -1,0 +1,15 @@
+{
+ "argv": [
+  "build",
+  "--spec",
+  "duet/specs/BUILD-FIXES.json",
+  "--driver",
+  "mcode",
+  "--task",
+  "duet/specs/BUILD-FIXES-task.md",
+  "--fix-cap",
+  "2"
+ ],
+ "started": 1797537186.1663542,
+ "dry": false
+}

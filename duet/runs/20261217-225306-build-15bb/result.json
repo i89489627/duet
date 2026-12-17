@@ -1,0 +1,13 @@
+{
+ "status": "checks_tampered",
+ "stop_reason": "seat:timeout",
+ "attempts": 0,
+ "worktree": "C:\\Users\\xxx\\Projects\\duet-wt\\mcode\\20261217-225306-build-15bb",
+ "branch": "duet-run/20261217-225306-build-15bb/mcode",
+ "changed": 3,
+ "checks_tampered": [
+  "tools/duet/tests/test_duet.py",
+  "tools/duet/tests/test_secrets.py"
+ ],
+ "stop": "seat:timeout"
+}

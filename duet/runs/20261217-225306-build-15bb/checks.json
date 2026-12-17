@@ -1,0 +1,9 @@
+[
+ {
+  "id": "tests",
+  "ok": false,
+  "exit": 1,
+  "seconds": 85.3,
+  "tail": "g\\runs\\20261217-225709-second-507e\r\nОстанов: completed\r\nХодов: 0 (из кэша: 0) · потрачено: 0 токенов\r\nСтатус: conductor:error\r\n.....................................................................................................................................................................................................................................................................F................\r\n======================================================================\r\nFAIL: test_no_secrets_in_the_repository (tools.duet.tests.test_secrets.Repository.test_no_secrets_in_the_repository)\r\n----------------------------------------------------------------------\r\nTraceback (most recent call last):\r\n  File \"C:\\Users\\xxx\\Projects\\duet-wt\\mcode\\20261217-225306-build-15bb\\tools\\duet\\tests\\test_secrets.py\", line 181, in test_no_secrets_in_the_repository\r\n    self.assertEqual(found, [])\r\n    ~~~~~~~~~~~~~~~~^^^^^^^^^^^\r\nAssertionError: Lists differ: [('duet/runs/20261217-221648-review-20ea/r[151 chars]4)])] != []\r\n\r\nFirst list contains 3 additional elements.\r\nFirst extra element 0:\r\n('duet/runs/20261217-221648-review-20ea/review.md', [(8, 4)])\r\n\r\n+ []\r\n- [('duet/runs/20261217-221648-review-20ea/review.md', [(8, 4)]),\r\n-  ('duet/runs/20261217-223031-review-90cf/review.md',\r\n-   [(8, 4), (8, 4), (8, 4), (13, 6)]),\r\n-  ('duet/specs/BUILD-FIXES-task.md', [(14, 4)])]\r\n\r\n----------------------------------------------------------------------\r\nRan 278 tests in 85.109s\r\n\r\nFAILED (failures=1)\r\n"
+ }
+]

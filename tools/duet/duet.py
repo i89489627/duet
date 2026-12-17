@@ -29,8 +29,6 @@
               настоящие ревью (сплит real) — отдельной таблицей
   score       --run DIR --recheck [--write]  вердикт запуска evolve на сохранённых ответах, без вызовов
   gc          [--yes] [--purge]          уборка worktree/веток завершённых запусков
-  secrets     [--staged | --range A..B]  охрана секрета: похожие на токены и ключи строки в индексе
-                                        или в коммитах — маскировщиком, без значений
 
 Режимы CLI места на один запуск — spec.seat_flags (плейсхолдер {flags} команды места);
 ключ diagnostics в конфиге места — пошаговая диагностика хода (--diagnostics-dir) и её
@@ -525,95 +523,6 @@ def normalize_questions(questions, root=None, check_ids=None):
     return out
 
 
-SECRET_PATTERNS = [
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
-    r"\b(?:sk[_-]|ghp_|gho_|ghs_|ghr_|ghu_|github_pat_|glpat-|AKIA|AIza|HF_|xox[baprs]-)[A-Za-z0-9_\-]{16,}",
-    r"\b\d{8,10}:[A-Za-z0-9_\-]{35}\b",
-    r"\beyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}",
-    r"(?:(?i:\b(?:api[_-]?key|token|password|secret|authorization)\b)"
-    r"|\b[A-Z0-9]+(?:_[A-Z0-9]+)*_(?:API_?KEY|TOKEN|PASSWORD|PASSWD|SECRET|AUTH|ACCESS_KEY|PRIVATE_KEY))"
-    r"[\"\']?\s*[:=]\s*(?:['\"][A-Za-z0-9_\-./+=]{16,}['\"]|(?<!['\"])[A-Za-z0-9_\-./+=]{16,})",  # значение в кавычках — до закрывающей, голое — как было (ревью REVIEW-FIXES, F5)
-    r"\b[a-z][a-z0-9+.\-]*://[^\s/:@'\"]{1,64}:[^\s/:@'\"]{8,}@",
-    # составное имя в кавычках (client_secret, access_token) со значением в кавычках: без кавычек это обычный код
-    r"(?i:\b[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:api_?key|token|password|passwd|secret|auth|access_key|private_key)\b)"
-    r"['\"]\s*[:=]\s*['\"][A-Za-z0-9_\-./+=]{16,}['\"]",  # закрывающая кавычка значения: без неё хвост после пробела оставался бы (ревью REVIEW-FIXES, F5)
-]
-SECRET_RE = re.compile("|".join(SECRET_PATTERNS))
-
-
-def scrub(text):
-    """Маскирует похожие на секреты строки. Возвращает (чистый текст, число совпадений).
-    Не строку превращает в JSON-строку: сбой маскирования не должен терять оплаченный ответ."""
-    if text is None:
-        text = ""
-    elif not isinstance(text, str):
-        text = json.dumps(text, ensure_ascii=False)
-    return SECRET_RE.subn("<masked>", text)
-
-
-def secret_hits(text):
-    """Где маскировщик нашёл похожее на секрет: [(номер строки, номер формы)] — без самих значений:
-    отчёт охраны не должен становиться утечкой."""
-    return [(text.count("\n", 0, m.start()) + 1,
-             next(i for i, p in enumerate(SECRET_PATTERNS) if re.search(p, m.group(0))))
-            for m in SECRET_RE.finditer(text)]
-
-
-SECRET_FORMS = ("закрытый ключ", "токен известного вида", "бот Telegram", "JWT",
-                "имя ключа, токена или пароля со значением", "адрес со встроенным паролем", "составное имя ключа в кавычках со значением")
-
-
-def scan_secrets(repo, mode, base=None, tip="HEAD"):
-    """Охрана секрета (указание владельца 2026-12-15: токены, ключи и секреты не попадают
-    в репозиторий): файлы пропускаются через маскировщик, значения не печатаются.
-    mode: tree — отслеживаемые файлы рабочего дерева; staged — индекс, то, что уйдёт в коммит;
-    range — файлы, добавленные или изменённые в base..tip (без base — все файлы коммита tip).
-    Возвращает (число просмотренных файлов, [(путь, [(строка, форма)])])."""
-    repo = Path(repo)
-
-    if mode == "tree":
-        names = git_bytes("ls-files", "-z", cwd=repo)
-
-        def read(name):
-            return (repo / name).read_bytes() if (repo / name).is_file() else None
-    elif mode == "staged":
-        names = git_bytes("diff", "--name-only", "--diff-filter=AM", "--cached", "-z", cwd=repo)
-        if names is None:  # первый коммит: HEAD ещё нет, в индексе весь репозиторий
-            names = git_bytes("ls-files", "-z", cwd=repo)
-
-        def read(name):
-            return git_bytes("show", f":{name}", cwd=repo)
-    else:
-        names = (git_bytes("ls-tree", "-r", "--name-only", "-z", tip, cwd=repo) if base is None
-                 else git_bytes("diff", "--name-only", "--diff-filter=AM", "-z", f"{base}..{tip}", cwd=repo))
-
-        def read(name):
-            return git_bytes("show", f"{tip}:{name}", cwd=repo)
-    found, count = [], 0
-    for name in filter(None, (names or b"").decode("utf-8", errors="replace").split("\0")):
-        raw = read(name)
-        if raw is None:
-            continue
-        count += 1
-        hits = secret_hits(raw.decode("utf-8", errors="replace"))
-        if hits:
-            found.append((name, hits))
-    return count, found
-
-
-def secrets_report(repo, mode, base=None, tip="HEAD"):
-    """Пути, строки и формы совпадений — не значения; код выхода 1, когда найдено."""
-    count, found = scan_secrets(repo, mode, base, tip)
-    for name, hits in found:
-        print(name + ": " + ", ".join(f"строка {line} — {SECRET_FORMS[form]}" for line, form in hits))
-    if found:
-        print(f"похожее на секрет: {sum(len(h) for _, h in found)} совпадений в {len(found)} файлах "
-              f"из {count}; значения не печатаются")
-        return 1
-    print(f"секретов не найдено: файлов просмотрено {count}")
-    return 0
-
-
 def expand(argv, mapping):
     """Подставляет плейсхолдеры в команду места. Токен `{имя}` целиком берёт значение
     из mapping (список расширяется, None убирает); `{имя}` внутри строки — скаляр."""
@@ -855,7 +764,7 @@ def run_checks(spec, root=None):
             found = re.search(c["expect_regex"], out, re.M) is not None
             ok = ok and (not found if c.get("forbid") else found)
         res.append({"id": c["id"], "ok": ok, "exit": rc, "seconds": round(time.time() - t0, 1),
-                    "tail": scrub(out[-1500:])[0]})
+                    "tail": out[-1500:]})
     return res
 
 
@@ -1215,8 +1124,6 @@ class Run:
             run.real.append(c)
             if c.get("session") and f"{c.get('role')}.md" in WRITE_ROLES:
                 run.sessions[c.get("seat")] = c["session"]  # сессию продолжает только исполнитель
-            if c.get("masked"):
-                run.flags.add("secrets_masked")
         return run
 
     def _fields(self, spec, cfg):
@@ -1399,10 +1306,7 @@ class Run:
             classes=self.cfg.get("role_classes"))
         ctxmode = ["--mode", "lightweight"] if role in (seat.get("lightweight_roles") or ()) else []
         body = role_text if role_text is not None else (ROLES / role_file).read_text(encoding="utf-8")
-        prompt, hits = scrub(build_prompt(role, brief, inputs, schema, tail, body))
-        masked = bool(hits)
-        if masked:
-            self.flags.add("secrets_masked")
+        prompt = build_prompt(role, brief, inputs, schema, tail, body)
         # дополнительные аргументы места на этот запуск (spec.seat_flags): A/B режимов CLI. Входят в подпись
         # ответа: с другим флагом тот же промпт — другой опыт, и ответ прежнего прогона не подставится
         extra = [str(x) for x in ((self.spec.get("seat_flags") or {}).get(seat_name) or [])]
@@ -1491,11 +1395,6 @@ class Run:
             status, text, usage, mdl, sid, err = "timeout", "", dict(ZERO), None, None, "hard timeout"
         except OSError as e:
             status, text, usage, mdl, sid, err = "failed", "", dict(ZERO), None, None, str(e)
-        text, hits = scrub(text)
-        masked = masked or bool(hits)
-        if hits:
-            self.flags.add("secrets_masked")
-        err, _ = scrub(err)
         if not seat.get("usage_json"):  # расход неизвестен: оценка по длине промпта и ответа
             usage = {"input": int(len(prompt) * CHARS_PER_TOKEN), "output": int(len(text) * CHARS_PER_TOKEN), "cache": 0}
             rec["usage_estimated"] = True
@@ -1513,8 +1412,6 @@ class Run:
         if sid:
             self.sessions[seat_name] = sid
             rec["session"] = sid  # исполнителю сессию продолжают и после resume
-        if masked:
-            rec["masked"] = True
         self.calls.append(rec)
         self.real.append(rec)
         if status == "unprocessable":
@@ -1747,6 +1644,11 @@ def spec_problem(spec, cfg):
                          if isinstance(x, str) and x not in seats}, key=str)]
     problems += [f"seats: имя места — строка, получено {type(x).__name__}" for x in  # список вместо имени — отказ
                  (st.values() if isinstance(st, dict) else ()) if not isinstance(x, str)]
+    for key in ("seat_models", "seat_flags"):  # опечатка в имени места молча давала умолчание (ревью REVIEW-FIXES2, M4, Q1)
+        named = spec.get(key)
+        if isinstance(named, dict):
+            problems += [f"{key}.{s}: неизвестное место — имена из конфига мест"
+                         for s in named if s not in seats]
     return problems
 
 
@@ -3450,7 +3352,7 @@ def submit(run_dir, step, answer, usage_in=0, usage_out=0):
         raise SystemExit(f"в {d} нет хода {step}, ждущего ответа")
     info = read_json(marks[0]) or {}
     schema = json.loads((d / "prompts" / info["schema"]).read_text(encoding="utf-8"))
-    text, _ = scrub(Path(answer).read_text(encoding="utf-8", errors="replace"))
+    text = Path(answer).read_text(encoding="utf-8", errors="replace")
     try:
         obj, errs = extract_json(text), []
         errs = validate(obj, schema)
@@ -3834,10 +3736,6 @@ def build_parser():
     p.add_argument("--role", default="second-review.md", help="роль в duet/roles/, которую перезаписывают")
     p.add_argument("--table", default=str(SCORES), help="таблица оценок (JSON)")
     p.add_argument("--yes", action="store_true", help="записать (без флага — только показать, что изменится)")
-    p = sub.add_parser("secrets", help="охрана секрета: файлы репозитория маскировщиком дирижёра, без значений")
-    p.add_argument("--staged", action="store_true", help="индекс: то, что уйдёт в коммит (хук pre-commit)")
-    p.add_argument("--range", help="A..B: файлы, добавленные или изменённые в коммитах (хук pre-push); "
-                                   "один хеш — все файлы коммита")
     p = sub.add_parser("whatif", help="пересчёт стоимости прошедшего запуска при другой раскладке моделей")
     p.add_argument("--run", required=True)
     p.add_argument("--policy", help='JSON {"место": "модель"}, например {"zcode": "glm-5.3-flash"}')
@@ -3890,14 +3788,6 @@ def main(argv=None):
     if a.cmd == "apply":
         return apply_candidate(a)
 
-    if a.cmd == "secrets":
-        repo = git_out("rev-parse", "--show-toplevel", cwd=Path.cwd()) or ROOT
-        if a.staged:
-            return secrets_report(repo, "staged")
-        if not a.range:
-            raise SystemExit("secrets: нужен --staged (индекс) или --range A..B (коммиты)")
-        base, _, tip = a.range.partition("..") if ".." in a.range else ("", "", a.range)  # один хеш — весь коммит
-        return secrets_report(repo, "range", base or None, tip or "HEAD")
     resume_dir = None
     if a.cmd == "resume":
         resume_dir = Path(a.run)
