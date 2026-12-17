@@ -532,11 +532,11 @@ SECRET_PATTERNS = [
     r"\beyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}",
     r"(?:(?i:\b(?:api[_-]?key|token|password|secret|authorization)\b)"
     r"|\b[A-Z0-9]+(?:_[A-Z0-9]+)*_(?:API_?KEY|TOKEN|PASSWORD|PASSWD|SECRET|AUTH|ACCESS_KEY|PRIVATE_KEY))"
-    r"[\"']?\s*[:=]\s*['\"]?[A-Za-z0-9_\-./+=]{16,}",  # закрывающая кавычка имени ключа: JSON, словарь, YAML с кавычками
+    r"[\"\']?\s*[:=]\s*(?:['\"][A-Za-z0-9_\-./+=]{16,}['\"]|(?<!['\"])[A-Za-z0-9_\-./+=]{16,})",  # значение в кавычках — до закрывающей, голое — как было (ревью REVIEW-FIXES, F5)
     r"\b[a-z][a-z0-9+.\-]*://[^\s/:@'\"]{1,64}:[^\s/:@'\"]{8,}@",
     # составное имя в кавычках (client_secret, access_token) со значением в кавычках: без кавычек это обычный код
     r"(?i:\b[a-z][a-z0-9]*(?:_[a-z0-9]+)*_(?:api_?key|token|password|passwd|secret|auth|access_key|private_key)\b)"
-    r"['\"]\s*[:=]\s*['\"][A-Za-z0-9_\-./+=]{16,}",
+    r"['\"]\s*[:=]\s*['\"][A-Za-z0-9_\-./+=]{16,}['\"]",  # закрывающая кавычка значения: без неё хвост после пробела оставался бы (ревью REVIEW-FIXES, F5)
 ]
 SECRET_RE = re.compile("|".join(SECRET_PATTERNS))
 
@@ -1326,12 +1326,12 @@ class Run:
         расход многошагового хода известен только после него."""
         if self.stop_reason:
             return False
-        b = self.spec.get("budget", {})
-        limits = [("calls", len(self.calls) + 1, b.get("max_calls", 8)),
-                  ("tokens", self.spent() + self.replayed() + floor, b.get("max_tokens", 400000)),
-                  ("time", self.elapsed(), b.get("max_seconds", 1800))]
+        budget = self.spec.get("budget", {})
+        limits = [("calls", len(self.calls) + 1, budget.get("max_calls", 8)),
+                  ("tokens", self.spent() + self.replayed() + floor, budget.get("max_tokens", 400000)),
+                  ("time", self.elapsed(), budget.get("max_seconds", 1800))]
         for key, hours in (("5h", 5), ("7d", 168)):
-            limit = b.get(f"max_tokens_{key}")
+            limit = budget.get(f"max_tokens_{key}")
             if isinstance(limit, dict):  # окна заданы по местам: у подписок разные квоты
                 for name, lim in limit.items():
                     if seat is not None and name != seat:
@@ -1636,7 +1636,7 @@ def dry_over_budget(run):
     """План dry-run против лимитов spec.budget — симуляция budget_left: расход копится
     по ходам плана, окна проверяются на ходах своего места и только для мест с ходами.
     Время (max_seconds) не оценивается: у заглушек нет оценки длительности (D-006, F5-III)."""
-    b = run.spec.get("budget", {})
+    budget = run.spec.get("budget", {})
     if not run.plan:
         return {}
     hours_of = {"5h": 5, "7d": 168}
@@ -1646,14 +1646,14 @@ def dry_over_budget(run):
     for i, c in enumerate(run.plan, 1):
         spent += c["floor"]
         where = f"ход {i}"
-        if calls_before + i > b.get("max_calls", 8) and "calls" not in said:
-            over.append(f"{where}: вызовов {calls_before + i} при max_calls={b.get('max_calls')}")
+        if calls_before + i > budget.get("max_calls", 8) and "calls" not in said:
+            over.append(f"{where}: вызовов {calls_before + i} при max_calls={budget.get('max_calls')}")
             said.add("calls")
-        if spent > b.get("max_tokens", 400000) and "tokens" not in said:
-            over.append(f"{where}: нижняя граница {spent} токенов при max_tokens={b.get('max_tokens')}")
+        if spent > budget.get("max_tokens", 400000) and "tokens" not in said:
+            over.append(f"{where}: нижняя граница {spent} токенов при max_tokens={budget.get('max_tokens')}")
             said.add("tokens")
         for key in ("5h", "7d"):
-            limit = b.get(f"max_tokens_{key}")
+            limit = budget.get(f"max_tokens_{key}")
             if limit is None or key in said:
                 continue
             if isinstance(limit, dict):  # окна по местам: у подписок разные квоты; у каждого места свой статус
@@ -1733,8 +1733,8 @@ def spec_problem(spec, cfg):
         problems += [f"checks[{i}].{k}: неизвестный ключ — дирижёр его не читает" for k in sorted(set(c) - CHECK_KEYS)]
         for k in ("id", "cmd"):
             value = c.get(k)
-            listed = (k == "cmd" and isinstance(value, list) and all(isinstance(x, str) for x in value)
-                      and "".join(value).strip())  # список команд: каждая часть — строка, и вместе непусто
+            listed = (k == "cmd" and isinstance(value, list) and all(isinstance(x, str) and x.strip() for x in value)
+                      and "".join(value).strip())  # список команд: каждая часть — непустая строка, и вместе непусто
             if not ((isinstance(value, str) and value.strip()) or listed):
                 problems.append(f"checks[{i}].{k}: непустая строка")
     if spec.get("risk") is not None and spec["risk"] not in RISKS:
@@ -3921,12 +3921,13 @@ def main(argv=None):
         if problems:
             raise SystemExit(f"спецификация не принята: {a.spec}\n  - " + "\n  - ".join(problems)
                              + "\nкаталог запуска не создан; ключи — в таблице «Ключи спецификации» duet/README.md")
-    if not isinstance(spec.get("seat_models") or {}, dict) or not all(
-            isinstance(v, str) and v for v in (spec.get("seat_models") or {}).values()):
+    sm = spec.get("seat_models")  # явный None: falsy не-словарь ([] и "") or-{} превращал в словарь (ревью REVIEW-FIXES, F4)
+    if sm is not None and (not isinstance(sm, dict) or not all(isinstance(v, str) and v for v in sm.values())):
         raise SystemExit('seat_models: объект вида {"место": "модель"} — модель места на этот запуск')
-    if not isinstance(spec.get("seat_flags") or {}, dict) or not all(
+    sf = spec.get("seat_flags")
+    if sf is not None and (not isinstance(sf, dict) or not all(
             isinstance(v, list) and all(isinstance(x, str) and x and not re.search(r"\s", x) for x in v)
-            for v in (spec.get("seat_flags") or {}).values()):
+            for v in sf.values())):
         raise SystemExit('seat_flags: объект вида {"место": ["--флаг", "значение"]} — дополнительные аргументы '
                          "команды места на этот запуск, каждый элемент — один аргумент без пробелов")
     if a.cmd == "review" and a.root:

@@ -58,6 +58,21 @@ def _loop_binds(target, it):
     return {}
 
 
+def _fstring_keys(node, ctx):
+    """Возможные значения f-строки-ключа: литеральные части плюс подстановки имён, которых кормит
+    литеральный цикл (f"max_tokens_{key}" при key из ("5h", "7d")); неизвестная подстановка — None."""
+    out = [""]
+    for part in node.values:
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            out = [s + part.value for s in out]
+        elif isinstance(part, ast.FormattedValue) and isinstance(part.value, ast.Name) \
+                and ctx.get(part.value.id) and all(isinstance(v, str) for v in ctx[part.value.id]):
+            out = [s + v for s in out for v in sorted(ctx[part.value.id])]
+        else:
+            return None
+    return set(out)
+
+
 def keys_read(scope, receiver):
     """Строковые ключи, которые `scope` читает у объекта `receiver` (имена и атрибуты: spec, run.spec):
     get/pop/setdefault и индекс. Ключ-переменная засчитывается, только если её кормит литеральный цикл.
@@ -80,6 +95,8 @@ def keys_read(scope, receiver):
                 read.add(key.value)
             elif isinstance(key, ast.Name) and ctx.get(key.id):
                 read.update(ctx[key.id])
+            elif isinstance(key, ast.JoinedStr) and _fstring_keys(key, ctx):
+                read.update(_fstring_keys(key, ctx))
             else:
                 bad.append((node.lineno, "ключ — не строка и не переменная литерального цикла"))
         elif isinstance(node, ast.Subscript) and ours(node.value):
@@ -88,10 +105,15 @@ def keys_read(scope, receiver):
                 read.add(key.value)
             elif isinstance(key, ast.Name) and ctx.get(key.id):
                 read.update(ctx[key.id])
+            elif isinstance(key, ast.JoinedStr) and _fstring_keys(key, ctx):
+                read.update(_fstring_keys(key, ctx))
             else:
                 bad.append((node.lineno, "индекс — не строка и не переменная литерального цикла"))
         elif isinstance(node, ast.keyword) and node.arg is None and ours(node.value):
             bad.append((node.lineno, "распаковка **"))
+        elif isinstance(node, ast.Dict):  # {**spec} — то же чтение всех ключей (ревью REVIEW-FIXES, F9)
+            bad.extend((node.lineno, "распаковка **") for k, v in zip(node.keys, node.values)
+                       if k is None and ours(v))
         for child in ast.iter_child_nodes(node):
             visit(child, ctx)
 
@@ -100,10 +122,12 @@ def keys_read(scope, receiver):
 
 
 def _is_spec_checks(it):
-    """Итератор даёт проверки спецификации: spec.get("checks") или spec["checks"]."""
+    """Итератор даёт проверки спецификации: spec.get("checks") или spec["checks"]; приёмник проверен —
+    чужой .get("checks") признаком не считается (ревью REVIEW-FIXES, F11)."""
     it = it.body if isinstance(it, ast.IfExp) else it
     return (isinstance(it, ast.Call) and isinstance(it.func, ast.Attribute) and it.func.attr == "get"
-            and it.args and _str(it.args[0]) and it.args[0].value == "checks") or \
+            and it.args and _str(it.args[0]) and it.args[0].value == "checks"
+            and getattr(it.func.value, "id", getattr(it.func.value, "attr", None)) == "spec") or \
         (isinstance(it, ast.Subscript) and getattr(it.value, "id", getattr(it.value, "attr", None)) == "spec"
          and _str(it.slice) and it.slice.value == "checks")
 
@@ -119,6 +143,9 @@ def check_loops(fn):
     for scope, target, it in loops:
         if isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id == "enumerate" and it.args:
             it = it.args[0]
+        if isinstance(it, ast.IfExp):  # enumerate(checks if isinstance(checks, list) else []): тело или иначе (F2)
+            body_ok = _is_spec_checks(it.body) or (isinstance(it.body, ast.Name) and it.body.id == "checks" and named)
+            it = it.body if body_ok else it.orelse
         if _is_spec_checks(it) or (isinstance(it, ast.Name) and it.id == "checks" and named):
             out.append((scope, tuple(t.id for t in (target.elts if isinstance(target, ast.Tuple) else [target])
                                      if isinstance(t, ast.Name))))
@@ -1704,6 +1731,21 @@ class DryRun(Base):
         self.assertNotIn("след сухого прогона", buf.getvalue())
         paid = [d for d in self.runs.iterdir() if d != dry_dir]
         self.assertIs(json.loads((paid[0] / "state.json").read_text(encoding="utf-8"))["dry"], False)  # улика оплаченного
+
+    def test_dry_hint_shows_the_relative_path_when_runs_root_is_inside_cwd(self):
+        """Ветка relative вычисления пути: корень запусков внутри рабочего каталога
+        (ревью REVIEW-FIXES, вопрос Q2: до этого был покрыт только абсолютный путь)."""
+        spec, cfg, q = self.files()
+        old_cwd = Path.cwd()
+        os.chdir(self.tmp)
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = duet.main(["second", "--spec", spec, "--seats", cfg, "--question", q, "--dry-run"])
+        finally:
+            os.chdir(old_cwd)
+        self.assertEqual(rc, 0)
+        self.assertRegex(buf.getvalue(), r"след сухого прогона: runs/[^ ]+ —")
 
 
 class Credits(Base):
@@ -3996,6 +4038,20 @@ class Evolve(Base):
         self.assertEqual(res["reasons"], ["ни на одном train-артефакте не найден новый дефект"])
         self.assertEqual(self.pool()["v1"], {"text": self.new, "parent": "base", "status": "applied"})
 
+    def test_measure_stopped_by_budget_names_the_stop_instead_of_the_promise(self):
+        """Остановленный замер не обещает «оцениваются до конца»: в evolve.md назван стоп
+        (ревью REVIEW-FIXES, F7 — тестом была покрыта только положительная ветка)."""
+        self.retired_pair()
+        self.spec.update(candidate="v1", parent="v0", holdout=0, real=1, measure=True,
+                         budget={"max_calls": 2, "max_tokens": 400000, "max_seconds": 600})
+        self.steps(self.review("альфа"), self.review("альфа"))
+        run, res = self.run_exchange(duet.exchange_evolve)
+        self.assertEqual(run.stop_reason, "budget:calls")
+        self.assertEqual([(r["artifact"], r["split"]) for r in res["evaluation"]], [("a.py", "train")])
+        note = (run.dir / "evolve.md").read_text(encoding="utf-8")
+        self.assertIn("Обмен остановлен (budget:calls): названные наборы оценены не все.", note)
+        self.assertNotIn("оцениваются до конца", note)
+
     def test_measure_needs_a_known_candidate(self):
         """Замер — про известный текст; кандидат из новой рефлексии без вердикта не остаётся."""
         self.spec["measure"] = True
@@ -4075,8 +4131,12 @@ class SpecCheck(Base):
         for cmd in ([""], ["  "], [1]):  # список команд: каждая часть — строка, и вместе непусто (ревью D-013, F2)
             self.assertIn("checks[1].cmd: непустая строка", self.refuse(checks=[{"id": "t", "cmd": cmd}]))
         self.assertEqual(duet.spec_problem({"checks": [{"id": "t", "cmd": ["python", "-V"]}]}, self.cfg), [])
+        for cmd in (["", "python"], ["python", " "]):  # каждая часть — непустая строка (ревью REVIEW-FIXES, F1)
+            self.assertIn("checks[1].cmd: непустая строка", self.refuse(checks=[{"id": "t", "cmd": cmd}]))
         self.assertIn("seats: имя места — строка, получено list",  # список вместо имени — отказ, не трассировка (F4)
                      self.refuse(seats={"A": ["mcode"]}))
+        self.assertIn("seat_models: объект вида", self.refuse(seat_models=[]))  # falsy не-словарь — не умолчание (F4)
+        self.assertIn("seat_flags: объект вида", self.refuse(seat_flags=""))
 
     def test_merge_is_refused_and_the_template_does_not_carry_it(self):
         """merge был в шаблоне, но код его не читал: в master интеграция — релиз вне запуска. Молча принять
@@ -4124,8 +4184,12 @@ class SpecCheck(Base):
         self.assertEqual(bad, [])
         self.assertEqual(duet.SPEC_KEYS, frozenset(read))
         self.assertEqual(duet.SPEC_META, frozenset(("id",)))
-        consts = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
-        self.assertEqual(duet.BUDGET_KEYS, {c for c in consts if re.fullmatch(r"max_(?:calls|seconds|tokens(?:_5h|_7d)?)", c)})
+        bread, bbad = keys_read(tree, ("budget",))  # чтения бюджета по имени приёмника, включая f"max_tokens_{key}"
+        self.assertEqual(bbad, [])
+        self.assertEqual(duet.BUDGET_KEYS, bread)  # чтение ключа вне перечня ломает равенство в обе стороны (F3)
+        planted_budget = ast.parse('def budget_left(spec):\n    budget = spec.get("budget", {})\n'
+                                   '    return budget.get("max_tokens_30d")\n')
+        self.assertEqual(keys_read(planted_budget, ("budget",))[0], {"max_tokens_30d"})
         cread = set()
         for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
             for scope, var in check_loops(fn):
@@ -4134,18 +4198,45 @@ class SpecCheck(Base):
                 cread |= got
         self.assertEqual(duet.CHECK_KEYS, cread)
         # детектор видит то, ради чего он сделан: посаженные нарушения на маленьких фрагментах
-        planted = ast.parse("def f(spec, name):\n    spec.pop('x')\n    y = spec[name]\n    g(**spec)\n")
+        planted = ast.parse("def f(spec, name):\n    spec.pop('x')\n    y = spec[name]\n    g(**spec)\n    h = {**spec}\n")
         self.assertEqual(keys_read(planted, ("spec",)),
-                         ({"x"}, [(3, "индекс — не строка и не переменная литерального цикла"), (4, "распаковка **")]))
+                         ({"x"}, [(3, "индекс — не строка и не переменная литерального цикла"), (4, "распаковка **"),
+                                  (5, "распаковка **")]))  # словарная распаковка — то же чтение (F9)
         fed = ast.parse("def f(spec):\n    for key, title in (('a', 'A'), ('b', 'B')):\n        spec.get(key)\n")
         self.assertEqual(keys_read(fed, ("spec",)), ({"a", "b"}, []))
+        edges = ast.parse(  # края: setdefault, атрибутные приёмники, вложенные циклы, генератор (F10)
+            "def f(spec, self, run):\n"
+            "    self.spec.setdefault('z', 1)\n"
+            "    v = run.spec['y']\n"
+            "    for kind in ('m',):\n"
+            "        for k in ('x1', 'x2'):\n"
+            "            spec.get(k)\n"
+            "    w = sorted(spec.get(t) for t in ('n1', 'n2'))\n"
+            "    return spec.get(unknown)\n")
+        self.assertEqual(keys_read(edges, ("spec",)),
+                         ({"z", "y", "x1", "x2", "n1", "n2"},
+                          [(8, "ключ — не строка и не переменная литерального цикла")]))
+        foreign = ast.parse('def f(cache):\n    checks = cache.get("checks")\n    for c in checks:\n        c.get("nope")\n')
+        self.assertEqual(check_loops(foreign), [])  # чужой приёмник .get("checks") — не проверки спецификации (F11)
+        shape = ast.parse('def f(spec):\n    checks = spec.get("checks")\n'
+                          '    for i, c in enumerate(checks if isinstance(checks, list) else [], 1):\n'
+                          '        c.get("slow")\n')
+        got2 = set()
+        for scope, var in check_loops(shape):  # цикл по «checks if ... else []» теперь виден (F2)
+            r, _ = keys_read(scope, var)
+            got2 |= r
+        self.assertEqual(got2, {"slow"})
 
     def test_readme_names_every_spec_key(self):
-        """Отказ отсылает к таблице «Ключи спецификации» duet/README.md — каждый разрешённый ключ в ней назван."""
+        """Отказ отсылает к таблице «Ключи спецификации» duet/README.md: множество ключей первого столбца
+        совпадает с перечнем в обе стороны — названы все и только разрешённые (ревью REVIEW-FIXES, F8)."""
         text = (HERE.parents[2] / "duet" / "README.md").read_text(encoding="utf-8")
         table = text.split("### Ключи спецификации", 1)[1].split("\n### ", 1)[0]
-        for key in sorted(duet.SPEC_KEYS | duet.SPEC_META):
-            self.assertIn(f"`{key}`", table, key)
+        named = set()
+        for row in table.splitlines():
+            if row.startswith("| `"):
+                named |= set(re.findall(r"`([a-z_0-9]+)`", row.split("|")[1]))
+        self.assertEqual(named, set(duet.SPEC_KEYS) | set(duet.SPEC_META))
 
 if __name__ == "__main__":
     unittest.main()

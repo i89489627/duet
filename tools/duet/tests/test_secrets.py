@@ -63,13 +63,17 @@ class SecretForms(unittest.TestCase):
     def test_compound_key_in_quotes_is_masked_and_ordinary_text_is_not(self):
         """Составные имена в нижнем регистре (client_secret, access_token) маскировщик узнавал только
         в верхнем регистре (ревью D-013, F1); здесь же — обратная сторона закрывающей кавычки: обычный
-        текст с именем ключа остаётся чистым (F12)."""
+        текст с именем ключа остаётся чистым (F12), и значение с пробелом не даёт частичного
+        маскирования даже с длинным первым словом (ревью REVIEW-FIXES, F5)."""
         for text in ['"client' + '_secret": "' + "y" * 24 + '"', "{'access" + "_token': '" + "z" * 20 + "'}"]:
             clean, n = duet.scrub("{" + text + "}")
             self.assertEqual((n, "<masked>" in clean), (1, True), text[:8])
             self.assertEqual(duet.secret_hits("{" + text + "}"), [(1, 6)])
+        clean, n = duet.scrub('"client' + '_secret": "' + "y" * 24 + '"')  # YAML-блок: ключ и значение в кавычках, без скобок (F6)
+        self.assertEqual((n, "<masked>" in clean), (1, True))
         for text in ['"to' + 'ken": "abc"', "client_secret = self.clean_password", "the to" + "ken's value is here",
-                     '"re' + 'fresh_token": "short value with spaces"']:
+                     '"re' + 'fresh_token": "short value with spaces"',
+                     '"api' + '_key": "' + "a" * 16 + ' rest"']:  # длинное первое слово у значения с пробелом (F5)
             self.assertEqual(duet.scrub(text), (text, 0), text)
 
 
