@@ -1,0 +1,988 @@
+{
+ "status": "done",
+ "agreed": [
+  {
+   "A": {
+    "id": "8",
+    "text": "Код multica — не применять (сервер+СУБД против файлов и stdlib)",
+    "evidence": "HN-F9"
+   },
+   "B": {
+    "id": "HN-F9",
+    "text": "Принять как предложено. multica — сервис с провайдерами, задачами, ретраями, steer, inbox, review gates и внешними агентами (Claude Code, Codex, …, MiniMax Code); такой код не ложится на файловый stdlib-директор duet (AGENTS.md: tools/duet/duet.py без LLM, только stdlib). Деталь «сервер + СУБД» выдержкой не подтверждена (стек в выдержке отсутствует), но архитектурный вывод от этого не меняется.",
+    "evidence": "multica-readme.md (providers, execution log, steer, inbox, review gates); AGENTS.md (duet.py stdlib)"
+   },
+   "similarity": 0.75
+  },
+  {
+   "A": {
+    "id": "2",
+    "text": "Reopen — принять как предложено: completed → reopen → active с сохранением истории; в duet инициатор — человек/дирижёр, агент не инициирует",
+    "evidence": "cairn-server-protocol.md, состояние completed/reopen"
+   },
+   "B": {
+    "id": "HN-F2",
+    "text": "Принять с изменением. reopen + external_feedback подтверждены: только для completed, создаётся новый Fact-исправление и завершённый Intent с description=external_feedback (from наследует from завершающей грани, to — новый Fact), creator=worker=инициатор, проект → active, reason очищается. Но источник прямо удаляет завершающую грань и «не сохраняет в графе историю „был завершён однажды“»: append-only относится к Fact, а не к грани завершения. В duet с append-only журналом не удалять, а добавлять компенсирующую грань/запись в ledger либо фиксировать reopen в аудите вне графа.",
+    "evidence": "cairn-server-protocol.md, POST /projects/{project_id}/reopen; раздел Fact («只增不改»)"
+   },
+   "similarity": 0.67
+  },
+  {
+   "A": {
+    "id": "12",
+    "text": "Порядок §7 — принять с изменением: гейт хуков MCode и схема журнала первыми; протокол-док до CAL-FA (hint меняет формат run-папки); train2 — адаптер, не переписывание",
+    "evidence": "HN-F14"
+   },
+   "B": {
+    "id": "HN-F14",
+    "text": "Принять с изменением. Порядок — наше решение, источник его не задаёт; из источников следуют три правки: (1) проверка хук-механики MCode должна идти до CAL-H4 и до установки context-mode (context-mode не поддерживает MCode, иначе A/B невалиден); (2) переписывание train2 в detect(item) не ставить шагом 3 — заменить адаптером после пилота CAL-FA (train2 уже актив D-013); (3) «офлайн» CAL-FA оговорить как regex-only или заложить LLM-судью и независимую сессию Claude Code/Codex в бюджет. Зависимость «спека 2 после 1» (hint меняет run-папку) — наша, источник не подтверждает. Предлагаю: 1 протокол-док → 2 хуки MCode → 3 CAL-FA → 4 graphify-пилот → 5 journal/расход (отдельно от quota.json) → 6 адаптер detect(item) (не переписывать train2) → 7 multica/Cairn-код не брать.",
+    "evidence": "порядок не в источниках; context-mode-readme.md (MCode нет); autofa-detectors.md (item=трейс); состояние duet (train2, D-013)"
+   },
+   "similarity": 0.67
+  },
+  {
+   "A": {
+    "id": "1",
+    "text": "Hint — принять как предложено, источник подтверждает дословно: Hint вне графа, «написание возможно даже в stopped/completed», читается при следующем чтении; в duet это файл hints.jsonl в каталоге запуска, пишет человек",
+    "evidence": "cairn-server-protocol.md, разделы Hint и состояние проекта"
+   },
+   "B": {
+    "id": "HN-F1",
+    "text": "Принять как предложено. Источник подтверждает hint как внешний по отношению к графу фактов ввод: поля id/content/creator/created_at видны в GET /projects/{id}, POST /hints разрешён при active, stopped и completed, новые подсказки видны при следующем чтении — это соответствует «дирижёр не блокируется, усваивается при следующем чтении». Поправки: файл hints.jsonl в run-папке — наша адаптация серверного ресурса; hint у Cairn может писать и потребитель (оценка обстановки); «человеко-минуты» — не из Cairn, а из proposals v1.1 §3.",
+    "evidence": "cairn-server-protocol.md, раздел Hint, POST /projects/{id}/hints, GET /projects/{id} (hints[])"
+   },
+   "similarity": 0.57
+  },
+  {
+   "A": {
+    "id": "11",
+    "text": "Graphify — принять с изменением (одноразовый спайк с бюджетом, только граф кода; EXTRACTED/INFERRED — два состояния источника, в duet третий state «проверено кодом»; бенчмарки самопровозглашённые); tree-sitter для графа ПРОТОКОЛА не годится — там markdown/JSONL",
+    "evidence": "graphify-readme.md; HN-F12, HN-F13"
+   },
+   "B": {
+    "id": "HN-F12",
+    "text": "Принять с изменением. Источник подтверждает: graph.json — персистентный граф, GRAPH_REPORT.md (god nodes, связи, вопросы), SHA256-кэш на изменённые файлы, режимы --mode deep (агрессивнее INFERRED), --update (мерж), --wiki; бенчмарки даны с worked/ (сырьё и реальный вывод) и приглашением «run it yourself and verify». Не подтверждены выдержкой: tree-sitter AST, «без LLM», 162k звёзд, «MiniMax Code официально», «ZCode через Agent Skills — слабый канал» (в шапке только keyword Agent Skills). «Два графа не смешивать» — здравая наша позиция (в источнике графа протокола нет); пилот только на коде duet, бенчмарки проверять на duet-корпусе.",
+    "evidence": "graphify-readme.md, Worked examples / output tree / CLI modes / фраза про теги; остальное в выдержке не подтверждено"
+   },
+   "similarity": 0.52
+  },
+  {
+   "A": {
+    "id": "2",
+    "text": "Reopen — принять как предложено: completed → reopen → active с сохранением истории; в duet инициатор — человек/дирижёр, агент не инициирует",
+    "evidence": "cairn-server-protocol.md, состояние completed/reopen"
+   },
+   "B": {
+    "id": "HN-F1",
+    "text": "Принять как предложено. Источник подтверждает hint как внешний по отношению к графу фактов ввод: поля id/content/creator/created_at видны в GET /projects/{id}, POST /hints разрешён при active, stopped и completed, новые подсказки видны при следующем чтении — это соответствует «дирижёр не блокируется, усваивается при следующем чтении». Поправки: файл hints.jsonl в run-папке — наша адаптация серверного ресурса; hint у Cairn может писать и потребитель (оценка обстановки); «человеко-минуты» — не из Cairn, а из proposals v1.1 §3.",
+    "evidence": "cairn-server-protocol.md, раздел Hint, POST /projects/{id}/hints, GET /projects/{id} (hints[])"
+   },
+   "similarity": 0.5
+  },
+  {
+   "A": {
+    "id": "4",
+    "text": "Гиперрёбра cites — задел без весов: в источнике from — массив Fact id, весов нет вовсе; веса 2/1/½ — домыслы материала, не вносить до калибровки и до появления графа протокола",
+    "evidence": "cairn-server-protocol.md, Intent.from; HN-F4"
+   },
+   "B": {
+    "id": "HN-F4",
+    "text": "Принять с изменением. «超边语义» подтверждена: from — массив Fact id, несколько id дают гиперребро «много источников → один to» с общими description/creator/worker; from не может включать goal. Весов источников (факт 2, задача 1, файл/запуск ½) в источнике нет — весовая часть источником не подтверждается. Взять форму гиперребра для cites; веса оставить отдельной конвенцией duet (или убрать), не приписывая Cairn.",
+    "evidence": "cairn-server-protocol.md, раздел Intent («超边语义», from — массив, from не содержит goal)"
+   },
+   "similarity": 0.5
+  },
+  {
+   "A": {
+    "id": "7",
+    "text": "Чеклист журнала multica — принять с изменением (расширять ledger.jsonl, не второй файл; quota.json остаётся ручным)",
+    "evidence": "HN-F8; D-013 по живым квотам"
+   },
+   "B": {
+    "id": "HN-F8",
+    "text": "Принять с изменением. Понятия подтверждены multica-readme: Execution log — «Replay every tool call, command, and error, timestamped», Usage analytics — стоимость по агенту и задаче, Inbox — «Get pinged when an agent needs a call, not for every step» (отсюда «доля пингов, требующих действия»). Но схема journal.jsonl {ts, seat, exchange, tool, args_digest, exit, tokens} — наша, в выдержке её нет; и «расход в quota.json» противоречит сегодняшнему duet: quota.json — снимок остатков, вписывает человек (AGENTS.md), автоматический расход туда писать нельзя — нужен отдельный journal/spend-файл.",
+    "evidence": "multica-readme.md, Execution log / Usage analytics / Inbox; AGENTS.md, карта файлов (quota.json); источник схему journal не подтверждает"
+   },
+   "similarity": 0.5
+  },
+  {
+   "A": {
+    "id": "6",
+    "text": "Preflight грейдера — принять с изменением (детерминированно: red-before-green + фиксация diff проверок, не LLM-судья)",
+    "evidence": "autofa-detectors.md, preflight; HN-F7"
+   },
+   "B": {
+    "id": "HN-F5",
+    "text": "Принять с изменением. Контракт AutoFA подтверждён: Detector = detect(item)→bool (regex и/или LLM) + metadata (description, mechanism, function_mechanism, scores), helpers, библиотека, оценка precision/recall/ppv@π₀/behavior_purity; судья — независимая сессия Claude Code или Codex; есть abstain() при нехватке evidence. «Офлайн» верно только для regex/детерминированных детекторов: LLM-детектор требует llm_client, судья — LLM endpoint (в источнике зафиксирован behavior_judge_model), behavior_purity — отдельную сессию. Бюджет ≤6 вызовов/400k токенов должен включать судью и подтверждение, иначе пилот не поместится. Пороги 30 прогонов/≥15%/<5% — наше решение; лицензии Apache-2.0+CC-BY-4.0 в выдержке нет (проверить).",
+    "evidence": "autofa-detectors.md, Concepts/Detector contract (abstain, coverage, llm_client, judge); autofa-taxonomy.md, Judge setup (Claude Code/Codex)"
+   },
+   "similarity": 0.46
+  },
+  {
+   "A": {
+    "id": "5",
+    "text": "CAL-FA — принять с изменением (пилот на снимке корпуса ≥30 прогонов, порог 15% до разметки, ручной скан секретов снимка, воздержания отдельно); детекторы по источнику — detect(item) → bool с метаданными и autofa.trace.coverage, что совместимо с нашим train2-адаптером без переписывания",
+    "evidence": "autofa-detectors.md; HN-F5, HN-F6"
+   },
+   "B": {
+    "id": "HN-F5",
+    "text": "Принять с изменением. Контракт AutoFA подтверждён: Detector = detect(item)→bool (regex и/или LLM) + metadata (description, mechanism, function_mechanism, scores), helpers, библиотека, оценка precision/recall/ppv@π₀/behavior_purity; судья — независимая сессия Claude Code или Codex; есть abstain() при нехватке evidence. «Офлайн» верно только для regex/детерминированных детекторов: LLM-детектор требует llm_client, судья — LLM endpoint (в источнике зафиксирован behavior_judge_model), behavior_purity — отдельную сессию. Бюджет ≤6 вызовов/400k токенов должен включать судью и подтверждение, иначе пилот не поместится. Пороги 30 прогонов/≥15%/<5% — наше решение; лицензии Apache-2.0+CC-BY-4.0 в выдержке нет (проверить).",
+    "evidence": "autofa-detectors.md, Concepts/Detector contract (abstain, coverage, llm_client, judge); autofa-taxonomy.md, Judge setup (Claude Code/Codex)"
+   },
+   "similarity": 0.45
+  },
+  {
+   "A": {
+    "id": "5",
+    "text": "CAL-FA — принять с изменением (пилот на снимке корпуса ≥30 прогонов, порог 15% до разметки, ручной скан секретов снимка, воздержания отдельно); детекторы по источнику — detect(item) → bool с метаданными и autofa.trace.coverage, что совместимо с нашим train2-адаптером без переписывания",
+    "evidence": "autofa-detectors.md; HN-F5, HN-F6"
+   },
+   "B": {
+    "id": "HN-F6",
+    "text": "Принять с изменением. detect(item) в AutoFA — детектор для rollout/трейса (шаги, tool results, execution metadata; get_trajectory/get_trace_record), а train2 — артефакт с подсаженными дефектами, уже построенный и отревьюенный (4 незаявленных, замер отложен — calib/train2/ground-truth.md, D-013). Переписывать train2 в detect(item) не нужно, это ломает/дублирует актив. Правильнее сделать адаптер «наш прогон → AutoFA item/JSONL» и писать в detect(item) детекторы после пилота CAL-FA.",
+    "evidence": "autofa-detectors.md, Concepts и Detector contract (rollout/trace, get_trajectory); состояние duet: train2/D-013"
+   },
+   "similarity": 0.45
+  },
+  {
+   "A": {
+    "id": "4",
+    "text": "Гиперрёбра cites — задел без весов: в источнике from — массив Fact id, весов нет вовсе; веса 2/1/½ — домыслы материала, не вносить до калибровки и до появления графа протокола",
+    "evidence": "cairn-server-protocol.md, Intent.from; HN-F4"
+   },
+   "B": {
+    "id": "DISC-1",
+    "text": "Расхождения материала с Cairn: (а) HN-F2 «ошибочный done не стирается (append-only)» — reopen удаляет завершающую грань и не хранит в графе историю завершения; append-only только к Fact; (б) HN-F3 «эскалируется» — тайм-аут лишь обнуляет worker до null, эскалации нет; worker_history — известная нереализованная проблема; (в) HN-F4 веса cites 2/1/½ — в источнике гиперребро from без весов; (г) HN-F1/F3 hint и lease в файлах run-папки — у Cairn это серверные ресурсы, файл — наша адаптация; hint может писать и потребитель.",
+    "evidence": "cairn-server-protocol.md, разделы Hint, Intent, POST /reopen, Project/Heartbeat/known issue"
+   },
+   "similarity": 0.44
+  },
+  {
+   "A": {
+    "id": "10",
+    "text": "Предусловие CAL-H4 (паритет плагинов, иначе A/B измеряет плагин) — принять как предложено; гейт хуков MCode уже закрыт 17.12: PreToolUse в mcode 0.8.5 нет → CAL-H4 без плагинов на обоих местах",
+    "evidence": "HN-F11"
+   },
+   "B": {
+    "id": "HN-F11",
+    "text": "Принять с изменением. Условие «идентичный набор плагинов на обоих местах» с context-mode невыполнимо: в списке 11 агентов context-mode есть ZCode и нет MiniMax Code; хуки ZCode ставятся hook-файлом, механика MCode не проверена. «Проверка хуков MCode (30 минут)» — наш план, источник не подтверждает. CAL-H4 запускать только при пустом наборе плагинов на обоих местах (или объявить асимметрию фактором эксперимента), а не после установки context-mode; проверку хуков — до CAL-H4.",
+    "evidence": "context-mode-readme.md, Install (11 агентов, ZCode, hook file); состояние duet (CAL-H4 не запущена)"
+   },
+   "similarity": 0.44
+  }
+ ],
+ "related": [
+  {
+   "A": {
+    "id": "5",
+    "text": "CAL-FA — принять с изменением (пилот на снимке корпуса ≥30 прогонов, порог 15% до разметки, ручной скан секретов снимка, воздержания отдельно); детекторы по источнику — detect(item) → bool с метаданными и autofa.trace.coverage, что совместимо с нашим train2-адаптером без переписывания",
+    "evidence": "autofa-detectors.md; HN-F5, HN-F6"
+   },
+   "B": {
+    "id": "HN-F14",
+    "text": "Принять с изменением. Порядок — наше решение, источник его не задаёт; из источников следуют три правки: (1) проверка хук-механики MCode должна идти до CAL-H4 и до установки context-mode (context-mode не поддерживает MCode, иначе A/B невалиден); (2) переписывание train2 в detect(item) не ставить шагом 3 — заменить адаптером после пилота CAL-FA (train2 уже актив D-013); (3) «офлайн» CAL-FA оговорить как regex-only или заложить LLM-судью и независимую сессию Claude Code/Codex в бюджет. Зависимость «спека 2 после 1» (hint меняет run-папку) — наша, источник не подтверждает. Предлагаю: 1 протокол-док → 2 хуки MCode → 3 CAL-FA → 4 graphify-пилот → 5 journal/расход (отдельно от quota.json) → 6 адаптер detect(item) (не переписывать train2) → 7 multica/Cairn-код не брать.",
+    "evidence": "порядок не в источниках; context-mode-readme.md (MCode нет); autofa-detectors.md (item=трейс); состояние duet (train2, D-013)"
+   },
+   "similarity": 0.39
+  },
+  {
+   "A": {
+    "id": "10",
+    "text": "Предусловие CAL-H4 (паритет плагинов, иначе A/B измеряет плагин) — принять как предложено; гейт хуков MCode уже закрыт 17.12: PreToolUse в mcode 0.8.5 нет → CAL-H4 без плагинов на обоих местах",
+    "evidence": "HN-F11"
+   },
+   "B": {
+    "id": "DUET-STATE",
+    "text": "Что противоречит состоянию duet: (1) HN-F8 «расход в quota.json» — сегодня quota.json заполняет человек как снимок остатков (AGENTS.md); автозапись расхода туда недопустима, нужен отдельный журнал; (2) HN-F11 «идентичный набор плагинов на обоих местах» — context-mode есть только для ZCode (MiniMax Code в списке отсутствует), а CAL-H4 не запущена из-за нехватки сборок; условие невыполнимо, если включает context-mode; (3) HN-F6 переписать train2 — train2 уже построен и отревьюен (4 незаявленных дефекта, замер отложен, calib/train2/ground-truth.md, D-013), переписывание ломает актив; (4) HN-F5 «постоянный офлайн-шаг evolve» — AutoFA не офлайн для LLM-детекторов и судьи, а квоты duet сейчас снимает человек; (5) HN-F10 установка плагина в ZCode — место ZCode ручное (ход выполняет сессия приложения, ответ через submit), эффект плагина не проверяется дирижёром автоматически; (6) HN-F14 шаг «train2 в detect(item)» до проверки хуков MCode — порядок расходится с зависимостями.",
+    "evidence": "AGENTS.md (quota.json, места, duet.py); context-mode-readme.md (11 агентов); autofa-detectors.md; состояние duet (промпт)"
+   },
+   "similarity": 0.39
+  },
+  {
+   "A": {
+    "id": "6",
+    "text": "Preflight грейдера — принять с изменением (детерминированно: red-before-green + фиксация diff проверок, не LLM-судья)",
+    "evidence": "autofa-detectors.md, preflight; HN-F7"
+   },
+   "B": {
+    "id": "HN-F7",
+    "text": "Принять с изменением. Принцип для проверки источником подтверждён: внешние task targets и known external outcome metadata исключаются из evidence с записью исключений, golden/reference patches никогда не добавляются в evidence судьи. Но «готовой формулировки preflight» в выдержке нет: слово preflight стоит только в списке ключевых слов шапки, раздела в выдержке нет. Проверку build-обмена («агент не видел ответ/не подделал грейдер») вводить, но формулировку писать свою, не приписывая AutoFA — источник не подтверждает.",
+    "evidence": "autofa-detectors.md, Detectors and reusable helpers (exclusions); autofa-taxonomy.md (golden/reference patches); preflight — только keyword, раздела нет"
+   },
+   "similarity": 0.38
+  },
+  {
+   "A": {
+    "id": "8",
+    "text": "Код multica — не применять (сервер+СУБД против файлов и stdlib)",
+    "evidence": "HN-F9"
+   },
+   "B": {
+    "id": "DISC-2",
+    "text": "Расхождения материала с остальными источниками: (а) HN-F5 «офлайн» и «Apache-2.0+CC-BY-4.0» — LLM-детекторы/судья требуют llm_client/endpoint (в т.ч. behavior_judge_model), лицензии в выдержке нет; пороги 30/15%/<5% — не из источника; (б) HN-F7 «готовая формулировка preflight» — в выдержке autofa-detectors.md раздела/текста preflight нет (только keyword в шапке); (в) HN-F8 схема journal.jsonl — в выдержке multica-readme.md её нет, подтверждены только Execution log/Usage analytics/Inbox; (г) HN-F9 «сервер + СУБД» — стек в выдержке multica отсутствует; (д) HN-F10 `zcode plugins install` — источник даёт две команды, Node 24.15+, Git Bash, ELv2; цифры 42,1k/1,2M не видны; (е) HN-F12 tree-sitter/без LLM/162k/официальный MCode/ZCode через Agent Skills — в выдержке graphify не подтверждены; (ж) HN-F13 пропущен AMBIGUOUS; (з) HN-F15: лицензии Cairn в выдержке нет — источник не подтверждает, проверка нужна; у context-mode лицензия ELv2 (source-available).",
+    "evidence": "autofa-detectors.md, autofa-taxonomy.md, multica-readme.md, context-mode-readme.md, graphify-readme.md (соответствующие разделы)"
+   },
+   "similarity": 0.38
+  },
+  {
+   "A": {
+    "id": "7",
+    "text": "Чеклист журнала multica — принять с изменением (расширять ledger.jsonl, не второй файл; quota.json остаётся ручным)",
+    "evidence": "HN-F8; D-013 по живым квотам"
+   },
+   "B": {
+    "id": "HN-F14",
+    "text": "Принять с изменением. Порядок — наше решение, источник его не задаёт; из источников следуют три правки: (1) проверка хук-механики MCode должна идти до CAL-H4 и до установки context-mode (context-mode не поддерживает MCode, иначе A/B невалиден); (2) переписывание train2 в detect(item) не ставить шагом 3 — заменить адаптером после пилота CAL-FA (train2 уже актив D-013); (3) «офлайн» CAL-FA оговорить как regex-only или заложить LLM-судью и независимую сессию Claude Code/Codex в бюджет. Зависимость «спека 2 после 1» (hint меняет run-папку) — наша, источник не подтверждает. Предлагаю: 1 протокол-док → 2 хуки MCode → 3 CAL-FA → 4 graphify-пилот → 5 journal/расход (отдельно от quota.json) → 6 адаптер detect(item) (не переписывать train2) → 7 multica/Cairn-код не брать.",
+    "evidence": "порядок не в источниках; context-mode-readme.md (MCode нет); autofa-detectors.md (item=трейс); состояние duet (train2, D-013)"
+   },
+   "similarity": 0.36
+  },
+  {
+   "A": {
+    "id": "2",
+    "text": "Reopen — принять как предложено: completed → reopen → active с сохранением истории; в duet инициатор — человек/дирижёр, агент не инициирует",
+    "evidence": "cairn-server-protocol.md, состояние completed/reopen"
+   },
+   "B": {
+    "id": "HN-F8",
+    "text": "Принять с изменением. Понятия подтверждены multica-readme: Execution log — «Replay every tool call, command, and error, timestamped», Usage analytics — стоимость по агенту и задаче, Inbox — «Get pinged when an agent needs a call, not for every step» (отсюда «доля пингов, требующих действия»). Но схема journal.jsonl {ts, seat, exchange, tool, args_digest, exit, tokens} — наша, в выдержке её нет; и «расход в quota.json» противоречит сегодняшнему duet: quota.json — снимок остатков, вписывает человек (AGENTS.md), автоматический расход туда писать нельзя — нужен отдельный journal/spend-файл.",
+    "evidence": "multica-readme.md, Execution log / Usage analytics / Inbox; AGENTS.md, карта файлов (quota.json); источник схему journal не подтверждает"
+   },
+   "similarity": 0.33
+  },
+  {
+   "A": {
+    "id": "2",
+    "text": "Reopen — принять как предложено: completed → reopen → active с сохранением истории; в duet инициатор — человек/дирижёр, агент не инициирует",
+    "evidence": "cairn-server-protocol.md, состояние completed/reopen"
+   },
+   "B": {
+    "id": "HN-F9",
+    "text": "Принять как предложено. multica — сервис с провайдерами, задачами, ретраями, steer, inbox, review gates и внешними агентами (Claude Code, Codex, …, MiniMax Code); такой код не ложится на файловый stdlib-директор duet (AGENTS.md: tools/duet/duet.py без LLM, только stdlib). Деталь «сервер + СУБД» выдержкой не подтверждена (стек в выдержке отсутствует), но архитектурный вывод от этого не меняется.",
+    "evidence": "multica-readme.md (providers, execution log, steer, inbox, review gates); AGENTS.md (duet.py stdlib)"
+   },
+   "similarity": 0.33
+  },
+  {
+   "A": {
+    "id": "9",
+    "text": "context-mode — решать человеку: установка меняет среду места (правило 11) и создаёт канал при снятой охране; по источнику — PreToolUse-порядок правил и OUTPUT_CAP существуют, Code Mode = «скрипт вместо сырого вывода» — идея в духе duet, но решение об установке не моё",
+    "evidence": "context-mode-readme.md; HN-F10"
+   },
+   "B": {
+    "id": "HN-F10",
+    "text": "Решать человеку. Источник подтверждает механику (SQLite ~/.context-mode/context.db на проект, Code Mode, медиана 99,4% на 36 строках ≥10 KB), поддержку ZCode в списке 11 агентов и отсутствие MiniMax Code. Но установка ELv2-плагина (source-available) в место ZCode меняет чужую среду и права, требует Node 24.15+, Git Bash на Windows и двух команд (`zcode plugins marketplace add mksglu/context-mode`, затем `zcode plugins install context-mode@context-mode`); бенчмарк снят в Claude Code 2.1.312, не в ZCode; 42,1k звёзд/1,2M загрузок в тексте выдержки не видны (только бейджи). Без явного согласия владельца не ставить; при согласии — пилот с `/ctx-doctor`.",
+    "evidence": "context-mode-readme.md, Why/Install (ZCode)/How we tested; лицензия ELv2 в бейдже LICENSE"
+   },
+   "similarity": 0.33
+  },
+  {
+   "A": {
+    "id": "10",
+    "text": "Предусловие CAL-H4 (паритет плагинов, иначе A/B измеряет плагин) — принять как предложено; гейт хуков MCode уже закрыт 17.12: PreToolUse в mcode 0.8.5 нет → CAL-H4 без плагинов на обоих местах",
+    "evidence": "HN-F11"
+   },
+   "B": {
+    "id": "HN-F14",
+    "text": "Принять с изменением. Порядок — наше решение, источник его не задаёт; из источников следуют три правки: (1) проверка хук-механики MCode должна идти до CAL-H4 и до установки context-mode (context-mode не поддерживает MCode, иначе A/B невалиден); (2) переписывание train2 в detect(item) не ставить шагом 3 — заменить адаптером после пилота CAL-FA (train2 уже актив D-013); (3) «офлайн» CAL-FA оговорить как regex-only или заложить LLM-судью и независимую сессию Claude Code/Codex в бюджет. Зависимость «спека 2 после 1» (hint меняет run-папку) — наша, источник не подтверждает. Предлагаю: 1 протокол-док → 2 хуки MCode → 3 CAL-FA → 4 graphify-пилот → 5 journal/расход (отдельно от quota.json) → 6 адаптер detect(item) (не переписывать train2) → 7 multica/Cairn-код не брать.",
+    "evidence": "порядок не в источниках; context-mode-readme.md (MCode нет); autofa-detectors.md (item=трейс); состояние duet (train2, D-013)"
+   },
+   "similarity": 0.33
+  },
+  {
+   "A": {
+    "id": "12",
+    "text": "Порядок §7 — принять с изменением: гейт хуков MCode и схема журнала первыми; протокол-док до CAL-FA (hint меняет формат run-папки); train2 — адаптер, не переписывание",
+    "evidence": "HN-F14"
+   },
+   "B": {
+    "id": "HN-F6",
+    "text": "Принять с изменением. detect(item) в AutoFA — детектор для rollout/трейса (шаги, tool results, execution metadata; get_trajectory/get_trace_record), а train2 — артефакт с подсаженными дефектами, уже построенный и отревьюенный (4 незаявленных, замер отложен — calib/train2/ground-truth.md, D-013). Переписывать train2 в detect(item) не нужно, это ломает/дублирует актив. Правильнее сделать адаптер «наш прогон → AutoFA item/JSONL» и писать в detect(item) детекторы после пилота CAL-FA.",
+    "evidence": "autofa-detectors.md, Concepts и Detector contract (rollout/trace, get_trajectory); состояние duet: train2/D-013"
+   },
+   "similarity": 0.33
+  },
+  {
+   "A": {
+    "id": "12",
+    "text": "Порядок §7 — принять с изменением: гейт хуков MCode и схема журнала первыми; протокол-док до CAL-FA (hint меняет формат run-папки); train2 — адаптер, не переписывание",
+    "evidence": "HN-F14"
+   },
+   "B": {
+    "id": "DUET-STATE",
+    "text": "Что противоречит состоянию duet: (1) HN-F8 «расход в quota.json» — сегодня quota.json заполняет человек как снимок остатков (AGENTS.md); автозапись расхода туда недопустима, нужен отдельный журнал; (2) HN-F11 «идентичный набор плагинов на обоих местах» — context-mode есть только для ZCode (MiniMax Code в списке отсутствует), а CAL-H4 не запущена из-за нехватки сборок; условие невыполнимо, если включает context-mode; (3) HN-F6 переписать train2 — train2 уже построен и отревьюен (4 незаявленных дефекта, замер отложен, calib/train2/ground-truth.md, D-013), переписывание ломает актив; (4) HN-F5 «постоянный офлайн-шаг evolve» — AutoFA не офлайн для LLM-детекторов и судьи, а квоты duet сейчас снимает человек; (5) HN-F10 установка плагина в ZCode — место ZCode ручное (ход выполняет сессия приложения, ответ через submit), эффект плагина не проверяется дирижёром автоматически; (6) HN-F14 шаг «train2 в detect(item)» до проверки хуков MCode — порядок расходится с зависимостями.",
+    "evidence": "AGENTS.md (quota.json, места, duet.py); context-mode-readme.md (11 агентов); autofa-detectors.md; состояние duet (промпт)"
+   },
+   "similarity": 0.33
+  },
+  {
+   "A": {
+    "id": "14",
+    "text": "Главный риск прежний: четыре новых входа одновременно без базы замера",
+    "evidence": "HN-F14"
+   },
+   "B": {
+    "id": "RISK",
+    "text": "Главный риск внедрения — фиктивный замер при внешне зелёных метриках: CAL-H4 с context-mode на одном ZCode нарушает идентичность плагинов (MCode не поддерживается), а CAL-FA с AutoFA требует LLM-судьи и независимой сессии Claude Code/Codex, не учтённых в «офлайне» и бюджете 6 вызовов/400k токенов; плюс установка ELv2-плагина в чужое место без решения владельца. Второй риск — потеря append-only-следа, если скопировать reopen буквально (удаление завершающей грани).",
+    "evidence": "context-mode-readme.md, Install (11 агентов, без MiniMax Code); autofa-detectors.md (llm_client, independent session); cairn-server-protocol.md, POST /reopen; состояние duet (CAL-H4 не запущена)"
+   },
+   "similarity": 0.33
+  },
+  {
+   "A": {
+    "id": "6",
+    "text": "Preflight грейдера — принять с изменением (детерминированно: red-before-green + фиксация diff проверок, не LLM-судья)",
+    "evidence": "autofa-detectors.md, preflight; HN-F7"
+   },
+   "B": {
+    "id": "HN-F12",
+    "text": "Принять с изменением. Источник подтверждает: graph.json — персистентный граф, GRAPH_REPORT.md (god nodes, связи, вопросы), SHA256-кэш на изменённые файлы, режимы --mode deep (агрессивнее INFERRED), --update (мерж), --wiki; бенчмарки даны с worked/ (сырьё и реальный вывод) и приглашением «run it yourself and verify». Не подтверждены выдержкой: tree-sitter AST, «без LLM», 162k звёзд, «MiniMax Code официально», «ZCode через Agent Skills — слабый канал» (в шапке только keyword Agent Skills). «Два графа не смешивать» — здравая наша позиция (в источнике графа протокола нет); пилот только на коде duet, бенчмарки проверять на duet-корпусе.",
+    "evidence": "graphify-readme.md, Worked examples / output tree / CLI modes / фраза про теги; остальное в выдержке не подтверждено"
+   },
+   "similarity": 0.31
+  },
+  {
+   "A": {
+    "id": "6",
+    "text": "Preflight грейдера — принять с изменением (детерминированно: red-before-green + фиксация diff проверок, не LLM-судья)",
+    "evidence": "autofa-detectors.md, preflight; HN-F7"
+   },
+   "B": {
+    "id": "HN-F14",
+    "text": "Принять с изменением. Порядок — наше решение, источник его не задаёт; из источников следуют три правки: (1) проверка хук-механики MCode должна идти до CAL-H4 и до установки context-mode (context-mode не поддерживает MCode, иначе A/B невалиден); (2) переписывание train2 в detect(item) не ставить шагом 3 — заменить адаптером после пилота CAL-FA (train2 уже актив D-013); (3) «офлайн» CAL-FA оговорить как regex-only или заложить LLM-судью и независимую сессию Claude Code/Codex в бюджет. Зависимость «спека 2 после 1» (hint меняет run-папку) — наша, источник не подтверждает. Предлагаю: 1 протокол-док → 2 хуки MCode → 3 CAL-FA → 4 graphify-пилот → 5 journal/расход (отдельно от quota.json) → 6 адаптер detect(item) (не переписывать train2) → 7 multica/Cairn-код не брать.",
+    "evidence": "порядок не в источниках; context-mode-readme.md (MCode нет); autofa-detectors.md (item=трейс); состояние duet (train2, D-013)"
+   },
+   "similarity": 0.31
+  },
+  {
+   "A": {
+    "id": "6",
+    "text": "Preflight грейдера — принять с изменением (детерминированно: red-before-green + фиксация diff проверок, не LLM-судья)",
+    "evidence": "autofa-detectors.md, preflight; HN-F7"
+   },
+   "B": {
+    "id": "DISC-2",
+    "text": "Расхождения материала с остальными источниками: (а) HN-F5 «офлайн» и «Apache-2.0+CC-BY-4.0» — LLM-детекторы/судья требуют llm_client/endpoint (в т.ч. behavior_judge_model), лицензии в выдержке нет; пороги 30/15%/<5% — не из источника; (б) HN-F7 «готовая формулировка preflight» — в выдержке autofa-detectors.md раздела/текста preflight нет (только keyword в шапке); (в) HN-F8 схема journal.jsonl — в выдержке multica-readme.md её нет, подтверждены только Execution log/Usage analytics/Inbox; (г) HN-F9 «сервер + СУБД» — стек в выдержке multica отсутствует; (д) HN-F10 `zcode plugins install` — источник даёт две команды, Node 24.15+, Git Bash, ELv2; цифры 42,1k/1,2M не видны; (е) HN-F12 tree-sitter/без LLM/162k/официальный MCode/ZCode через Agent Skills — в выдержке graphify не подтверждены; (ж) HN-F13 пропущен AMBIGUOUS; (з) HN-F15: лицензии Cairn в выдержке нет — источник не подтверждает, проверка нужна; у context-mode лицензия ELv2 (source-available).",
+    "evidence": "autofa-detectors.md, autofa-taxonomy.md, multica-readme.md, context-mode-readme.md, graphify-readme.md (соответствующие разделы)"
+   },
+   "similarity": 0.31
+  },
+  {
+   "A": {
+    "id": "1",
+    "text": "Hint — принять как предложено, источник подтверждает дословно: Hint вне графа, «написание возможно даже в stopped/completed», читается при следующем чтении; в duet это файл hints.jsonl в каталоге запуска, пишет человек",
+    "evidence": "cairn-server-protocol.md, разделы Hint и состояние проекта"
+   },
+   "B": {
+    "id": "HN-F2",
+    "text": "Принять с изменением. reopen + external_feedback подтверждены: только для completed, создаётся новый Fact-исправление и завершённый Intent с description=external_feedback (from наследует from завершающей грани, to — новый Fact), creator=worker=инициатор, проект → active, reason очищается. Но источник прямо удаляет завершающую грань и «не сохраняет в графе историю „был завершён однажды“»: append-only относится к Fact, а не к грани завершения. В duet с append-only журналом не удалять, а добавлять компенсирующую грань/запись в ledger либо фиксировать reopen в аудите вне графа.",
+    "evidence": "cairn-server-protocol.md, POST /projects/{project_id}/reopen; раздел Fact («只增不改»)"
+   },
+   "similarity": 0.3
+  },
+  {
+   "A": {
+    "id": "9",
+    "text": "context-mode — решать человеку: установка меняет среду места (правило 11) и создаёт канал при снятой охране; по источнику — PreToolUse-порядок правил и OUTPUT_CAP существуют, Code Mode = «скрипт вместо сырого вывода» — идея в духе duet, но решение об установке не моё",
+    "evidence": "context-mode-readme.md; HN-F10"
+   },
+   "B": {
+    "id": "MISSED",
+    "text": "Ресерч пропустил: (1) у Cairn есть жёсткий останов stopped с немедленной очисткой claim и reason и дыра worker_history — кандидат в протокол duet сильнее, чем lease; (2) hint у Cairn — канал не только человека, но и потребителей (оценка обстановки), что может конфликтовать с независимостью мнений до объединения; (3) AutoFA требует LLM-судью/независимую сессию Claude Code или Codex для behavior_purity и умеет abstain/coverage — без этого замер будет смещён; (4) context-mode меняет поведение агента (Code Mode: скрипт вместо чтения), а не только убирает байты; (5) у graphify три метки (EXTRACTED/INFERRED/AMBIGUOUS), а не две; (6) multica поддерживает MiniMax Code как провайдера (в отличие от context-mode) — «MiniMax нет» верно только для context-mode; (7) лицензии: context-mode ELv2, Cairn/AutoFA/graphify/multica в выдержках не зафиксированы.",
+    "evidence": "cairn-server-protocol.md (stopped/known issue/Hint), autofa-detectors.md (judge, abstain), context-mode-readme.md (Code Mode/лицензия), graphify-readme.md (теги), multica-readme.md (Steer)"
+   },
+   "similarity": 0.3
+  },
+  {
+   "A": {
+    "id": "3",
+    "text": "Lease — принять с изменением (уточнение по источнику): в Cairn lease — это Project.reason, мьютекс только для суждения обо всём проекте, а не для любых тяжёлых ходов; в duet — lease для тяжёлых СУЖДЕНИЙ headless-мест, ручное место не накрываем, эскалация файлом",
+    "evidence": "cairn-server-protocol.md, Project.reason; HN-F3"
+   },
+   "B": {
+    "id": "HN-F3",
+    "text": "Принять с изменением. Lease/heartbeat с тайм-аутом подтверждён: intent_timeout/reason_timeout в секундах, heartbeat обновляет last_heartbeat_at, просроченный claim обнуляется в worker=null и может быть перехвачен любым consumer, release сохраняет last_heartbeat_at, conclude атомарен, stopped немедленно очищает claim и Project.reason. Но тайм-аут в источнике только освобождает ход; «эскалация» — наша политика, её в источнике нет. Heartbeat в run-папке — адаптация. Учесть известную проблему worker_history (не реализован): после stopped не видно, кто держал intent, нужен свой аудит.",
+    "evidence": "cairn-server-protocol.md, разделы Intent, Heartbeat/Release/Conclude, Project (тайм-ауты), POST /status, known issue про worker_history"
+   },
+   "similarity": 0.29
+  },
+  {
+   "A": {
+    "id": "5",
+    "text": "CAL-FA — принять с изменением (пилот на снимке корпуса ≥30 прогонов, порог 15% до разметки, ручной скан секретов снимка, воздержания отдельно); детекторы по источнику — detect(item) → bool с метаданными и autofa.trace.coverage, что совместимо с нашим train2-адаптером без переписывания",
+    "evidence": "autofa-detectors.md; HN-F5, HN-F6"
+   },
+   "B": {
+    "id": "DUET-STATE",
+    "text": "Что противоречит состоянию duet: (1) HN-F8 «расход в quota.json» — сегодня quota.json заполняет человек как снимок остатков (AGENTS.md); автозапись расхода туда недопустима, нужен отдельный журнал; (2) HN-F11 «идентичный набор плагинов на обоих местах» — context-mode есть только для ZCode (MiniMax Code в списке отсутствует), а CAL-H4 не запущена из-за нехватки сборок; условие невыполнимо, если включает context-mode; (3) HN-F6 переписать train2 — train2 уже построен и отревьюен (4 незаявленных дефекта, замер отложен, calib/train2/ground-truth.md, D-013), переписывание ломает актив; (4) HN-F5 «постоянный офлайн-шаг evolve» — AutoFA не офлайн для LLM-детекторов и судьи, а квоты duet сейчас снимает человек; (5) HN-F10 установка плагина в ZCode — место ZCode ручное (ход выполняет сессия приложения, ответ через submit), эффект плагина не проверяется дирижёром автоматически; (6) HN-F14 шаг «train2 в detect(item)» до проверки хуков MCode — порядок расходится с зависимостями.",
+    "evidence": "AGENTS.md (quota.json, места, duet.py); context-mode-readme.md (11 агентов); autofa-detectors.md; состояние duet (промпт)"
+   },
+   "similarity": 0.29
+  },
+  {
+   "A": {
+    "id": "7",
+    "text": "Чеклист журнала multica — принять с изменением (расширять ledger.jsonl, не второй файл; quota.json остаётся ручным)",
+    "evidence": "HN-F8; D-013 по живым квотам"
+   },
+   "B": {
+    "id": "HN-F2",
+    "text": "Принять с изменением. reopen + external_feedback подтверждены: только для completed, создаётся новый Fact-исправление и завершённый Intent с description=external_feedback (from наследует from завершающей грани, to — новый Fact), creator=worker=инициатор, проект → active, reason очищается. Но источник прямо удаляет завершающую грань и «не сохраняет в графе историю „был завершён однажды“»: append-only относится к Fact, а не к грани завершения. В duet с append-only журналом не удалять, а добавлять компенсирующую грань/запись в ledger либо фиксировать reopen в аудите вне графа.",
+    "evidence": "cairn-server-protocol.md, POST /projects/{project_id}/reopen; раздел Fact («只增不改»)"
+   },
+   "similarity": 0.29
+  },
+  {
+   "A": {
+    "id": "9",
+    "text": "context-mode — решать человеку: установка меняет среду места (правило 11) и создаёт канал при снятой охране; по источнику — PreToolUse-порядок правил и OUTPUT_CAP существуют, Code Mode = «скрипт вместо сырого вывода» — идея в духе duet, но решение об установке не моё",
+    "evidence": "context-mode-readme.md; HN-F10"
+   },
+   "B": {
+    "id": "HN-F14",
+    "text": "Принять с изменением. Порядок — наше решение, источник его не задаёт; из источников следуют три правки: (1) проверка хук-механики MCode должна идти до CAL-H4 и до установки context-mode (context-mode не поддерживает MCode, иначе A/B невалиден); (2) переписывание train2 в detect(item) не ставить шагом 3 — заменить адаптером после пилота CAL-FA (train2 уже актив D-013); (3) «офлайн» CAL-FA оговорить как regex-only или заложить LLM-судью и независимую сессию Claude Code/Codex в бюджет. Зависимость «спека 2 после 1» (hint меняет run-папку) — наша, источник не подтверждает. Предлагаю: 1 протокол-док → 2 хуки MCode → 3 CAL-FA → 4 graphify-пилот → 5 journal/расход (отдельно от quota.json) → 6 адаптер detect(item) (не переписывать train2) → 7 multica/Cairn-код не брать.",
+    "evidence": "порядок не в источниках; context-mode-readme.md (MCode нет); autofa-detectors.md (item=трейс); состояние duet (train2, D-013)"
+   },
+   "similarity": 0.27
+  },
+  {
+   "A": {
+    "id": "9",
+    "text": "context-mode — решать человеку: установка меняет среду места (правило 11) и создаёт канал при снятой охране; по источнику — PreToolUse-порядок правил и OUTPUT_CAP существуют, Code Mode = «скрипт вместо сырого вывода» — идея в духе duet, но решение об установке не моё",
+    "evidence": "context-mode-readme.md; HN-F10"
+   },
+   "B": {
+    "id": "DUET-STATE",
+    "text": "Что противоречит состоянию duet: (1) HN-F8 «расход в quota.json» — сегодня quota.json заполняет человек как снимок остатков (AGENTS.md); автозапись расхода туда недопустима, нужен отдельный журнал; (2) HN-F11 «идентичный набор плагинов на обоих местах» — context-mode есть только для ZCode (MiniMax Code в списке отсутствует), а CAL-H4 не запущена из-за нехватки сборок; условие невыполнимо, если включает context-mode; (3) HN-F6 переписать train2 — train2 уже построен и отревьюен (4 незаявленных дефекта, замер отложен, calib/train2/ground-truth.md, D-013), переписывание ломает актив; (4) HN-F5 «постоянный офлайн-шаг evolve» — AutoFA не офлайн для LLM-детекторов и судьи, а квоты duet сейчас снимает человек; (5) HN-F10 установка плагина в ZCode — место ZCode ручное (ход выполняет сессия приложения, ответ через submit), эффект плагина не проверяется дирижёром автоматически; (6) HN-F14 шаг «train2 в detect(item)» до проверки хуков MCode — порядок расходится с зависимостями.",
+    "evidence": "AGENTS.md (quota.json, места, duet.py); context-mode-readme.md (11 агентов); autofa-detectors.md; состояние duet (промпт)"
+   },
+   "similarity": 0.27
+  },
+  {
+   "A": {
+    "id": "1",
+    "text": "Hint — принять как предложено, источник подтверждает дословно: Hint вне графа, «написание возможно даже в stopped/completed», читается при следующем чтении; в duet это файл hints.jsonl в каталоге запуска, пишет человек",
+    "evidence": "cairn-server-protocol.md, разделы Hint и состояние проекта"
+   },
+   "B": {
+    "id": "HN-F4",
+    "text": "Принять с изменением. «超边语义» подтверждена: from — массив Fact id, несколько id дают гиперребро «много источников → один to» с общими description/creator/worker; from не может включать goal. Весов источников (факт 2, задача 1, файл/запуск ½) в источнике нет — весовая часть источником не подтверждается. Взять форму гиперребра для cites; веса оставить отдельной конвенцией duet (или убрать), не приписывая Cairn.",
+    "evidence": "cairn-server-protocol.md, раздел Intent («超边语义», from — массив, from не содержит goal)"
+   },
+   "similarity": 0.26
+  },
+  {
+   "A": {
+    "id": "1",
+    "text": "Hint — принять как предложено, источник подтверждает дословно: Hint вне графа, «написание возможно даже в stopped/completed», читается при следующем чтении; в duet это файл hints.jsonl в каталоге запуска, пишет человек",
+    "evidence": "cairn-server-protocol.md, разделы Hint и состояние проекта"
+   },
+   "B": {
+    "id": "HN-F8",
+    "text": "Принять с изменением. Понятия подтверждены multica-readme: Execution log — «Replay every tool call, command, and error, timestamped», Usage analytics — стоимость по агенту и задаче, Inbox — «Get pinged when an agent needs a call, not for every step» (отсюда «доля пингов, требующих действия»). Но схема journal.jsonl {ts, seat, exchange, tool, args_digest, exit, tokens} — наша, в выдержке её нет; и «расход в quota.json» противоречит сегодняшнему duet: quota.json — снимок остатков, вписывает человек (AGENTS.md), автоматический расход туда писать нельзя — нужен отдельный journal/spend-файл.",
+    "evidence": "multica-readme.md, Execution log / Usage analytics / Inbox; AGENTS.md, карта файлов (quota.json); источник схему journal не подтверждает"
+   },
+   "similarity": 0.26
+  },
+  {
+   "A": {
+    "id": "1",
+    "text": "Hint — принять как предложено, источник подтверждает дословно: Hint вне графа, «написание возможно даже в stopped/completed», читается при следующем чтении; в duet это файл hints.jsonl в каталоге запуска, пишет человек",
+    "evidence": "cairn-server-protocol.md, разделы Hint и состояние проекта"
+   },
+   "B": {
+    "id": "HN-F14",
+    "text": "Принять с изменением. Порядок — наше решение, источник его не задаёт; из источников следуют три правки: (1) проверка хук-механики MCode должна идти до CAL-H4 и до установки context-mode (context-mode не поддерживает MCode, иначе A/B невалиден); (2) переписывание train2 в detect(item) не ставить шагом 3 — заменить адаптером после пилота CAL-FA (train2 уже актив D-013); (3) «офлайн» CAL-FA оговорить как regex-only или заложить LLM-судью и независимую сессию Claude Code/Codex в бюджет. Зависимость «спека 2 после 1» (hint меняет run-папку) — наша, источник не подтверждает. Предлагаю: 1 протокол-док → 2 хуки MCode → 3 CAL-FA → 4 graphify-пилот → 5 journal/расход (отдельно от quota.json) → 6 адаптер detect(item) (не переписывать train2) → 7 multica/Cairn-код не брать.",
+    "evidence": "порядок не в источниках; context-mode-readme.md (MCode нет); autofa-detectors.md (item=трейс); состояние duet (train2, D-013)"
+   },
+   "similarity": 0.26
+  },
+  {
+   "A": {
+    "id": "1",
+    "text": "Hint — принять как предложено, источник подтверждает дословно: Hint вне графа, «написание возможно даже в stopped/completed», читается при следующем чтении; в duet это файл hints.jsonl в каталоге запуска, пишет человек",
+    "evidence": "cairn-server-protocol.md, разделы Hint и состояние проекта"
+   },
+   "B": {
+    "id": "EXTRA",
+    "text": "Источники дают сверх материала: Cairn — точные поля hint (id/content/creator/created_at), Project.reason lease {worker,trigger,started_at,last_heartbeat_at} с 409/идемпотентностью, intent_timeout/reason_timeout в секундах, stopped мгновенно чистит claim и reason, release сохраняет last_heartbeat_at, conclude атомарен, from не содержит goal, bootstrap-конвенция, export yaml/timeline; AutoFA — abstain()/coverage и conservative recall/FPR bounds (abstain отдельно от negative), ppv@π₀ и behavior_purity, helpers, независимая сессия Claude Code/Codex, regex timeout 0,1 с, evidence completeness и offsets, golden/reference patches вне evidence, failure_localisations; context-mode — Code Mode (агент пишет скрипт, в контекст идёт только напечатанное), хуки+MCP+skills, context.db на проект, ELv2, Node 24.15+, Git Bash, две команды ZCode, /ctx-doctor, zero telemetry; graphify — AMBIGUOUS, SHA256-кэш, --mode deep/--update/--wiki, worked/-вывод; multica — steer в текущий run (MiniMax Code в списке провайдеров), retries/timeouts, inbox только по решениям, review gates, usage per agent/issue.",
+    "evidence": "cairn-server-protocol.md (Hint/Intent/Reason/timeouts/reopen), autofa-detectors.md, autofa-taxonomy.md, context-mode-readme.md, graphify-readme.md, multica-readme.md"
+   },
+   "similarity": 0.26
+  },
+  {
+   "A": {
+    "id": "11",
+    "text": "Graphify — принять с изменением (одноразовый спайк с бюджетом, только граф кода; EXTRACTED/INFERRED — два состояния источника, в duet третий state «проверено кодом»; бенчмарки самопровозглашённые); tree-sitter для графа ПРОТОКОЛА не годится — там markdown/JSONL",
+    "evidence": "graphify-readme.md; HN-F12, HN-F13"
+   },
+   "B": {
+    "id": "HN-F14",
+    "text": "Принять с изменением. Порядок — наше решение, источник его не задаёт; из источников следуют три правки: (1) проверка хук-механики MCode должна идти до CAL-H4 и до установки context-mode (context-mode не поддерживает MCode, иначе A/B невалиден); (2) переписывание train2 в detect(item) не ставить шагом 3 — заменить адаптером после пилота CAL-FA (train2 уже актив D-013); (3) «офлайн» CAL-FA оговорить как regex-only или заложить LLM-судью и независимую сессию Claude Code/Codex в бюджет. Зависимость «спека 2 после 1» (hint меняет run-папку) — наша, источник не подтверждает. Предлагаю: 1 протокол-док → 2 хуки MCode → 3 CAL-FA → 4 graphify-пилот → 5 journal/расход (отдельно от quota.json) → 6 адаптер detect(item) (не переписывать train2) → 7 multica/Cairn-код не брать.",
+    "evidence": "порядок не в источниках; context-mode-readme.md (MCode нет); autofa-detectors.md (item=трейс); состояние duet (train2, D-013)"
+   },
+   "similarity": 0.26
+  },
+  {
+   "A": {
+    "id": "13",
+    "text": "Пропущено материалом: веса якорей в источнике Cairn отсутствуют (материал их придумал в переносе); lease уже (суждение, не ход); secrets-гейт на новые каналы при снятой охране",
+    "evidence": "cairn-server-protocol.md; HN-F3, HN-F4"
+   },
+   "B": {
+    "id": "DISC-1",
+    "text": "Расхождения материала с Cairn: (а) HN-F2 «ошибочный done не стирается (append-only)» — reopen удаляет завершающую грань и не хранит в графе историю завершения; append-only только к Fact; (б) HN-F3 «эскалируется» — тайм-аут лишь обнуляет worker до null, эскалации нет; worker_history — известная нереализованная проблема; (в) HN-F4 веса cites 2/1/½ — в источнике гиперребро from без весов; (г) HN-F1/F3 hint и lease в файлах run-папки — у Cairn это серверные ресурсы, файл — наша адаптация; hint может писать и потребитель.",
+    "evidence": "cairn-server-protocol.md, разделы Hint, Intent, POST /reopen, Project/Heartbeat/known issue"
+   },
+   "similarity": 0.26
+  },
+  {
+   "A": {
+    "id": "13",
+    "text": "Пропущено материалом: веса якорей в источнике Cairn отсутствуют (материал их придумал в переносе); lease уже (суждение, не ход); secrets-гейт на новые каналы при снятой охране",
+    "evidence": "cairn-server-protocol.md; HN-F3, HN-F4"
+   },
+   "B": {
+    "id": "DISC-2",
+    "text": "Расхождения материала с остальными источниками: (а) HN-F5 «офлайн» и «Apache-2.0+CC-BY-4.0» — LLM-детекторы/судья требуют llm_client/endpoint (в т.ч. behavior_judge_model), лицензии в выдержке нет; пороги 30/15%/<5% — не из источника; (б) HN-F7 «готовая формулировка preflight» — в выдержке autofa-detectors.md раздела/текста preflight нет (только keyword в шапке); (в) HN-F8 схема journal.jsonl — в выдержке multica-readme.md её нет, подтверждены только Execution log/Usage analytics/Inbox; (г) HN-F9 «сервер + СУБД» — стек в выдержке multica отсутствует; (д) HN-F10 `zcode plugins install` — источник даёт две команды, Node 24.15+, Git Bash, ELv2; цифры 42,1k/1,2M не видны; (е) HN-F12 tree-sitter/без LLM/162k/официальный MCode/ZCode через Agent Skills — в выдержке graphify не подтверждены; (ж) HN-F13 пропущен AMBIGUOUS; (з) HN-F15: лицензии Cairn в выдержке нет — источник не подтверждает, проверка нужна; у context-mode лицензия ELv2 (source-available).",
+    "evidence": "autofa-detectors.md, autofa-taxonomy.md, multica-readme.md, context-mode-readme.md, graphify-readme.md (соответствующие разделы)"
+   },
+   "similarity": 0.26
+  },
+  {
+   "A": {
+    "id": "2",
+    "text": "Reopen — принять как предложено: completed → reopen → active с сохранением истории; в duet инициатор — человек/дирижёр, агент не инициирует",
+    "evidence": "cairn-server-protocol.md, состояние completed/reopen"
+   },
+   "B": {
+    "id": "EXTRA",
+    "text": "Источники дают сверх материала: Cairn — точные поля hint (id/content/creator/created_at), Project.reason lease {worker,trigger,started_at,last_heartbeat_at} с 409/идемпотентностью, intent_timeout/reason_timeout в секундах, stopped мгновенно чистит claim и reason, release сохраняет last_heartbeat_at, conclude атомарен, from не содержит goal, bootstrap-конвенция, export yaml/timeline; AutoFA — abstain()/coverage и conservative recall/FPR bounds (abstain отдельно от negative), ppv@π₀ и behavior_purity, helpers, независимая сессия Claude Code/Codex, regex timeout 0,1 с, evidence completeness и offsets, golden/reference patches вне evidence, failure_localisations; context-mode — Code Mode (агент пишет скрипт, в контекст идёт только напечатанное), хуки+MCP+skills, context.db на проект, ELv2, Node 24.15+, Git Bash, две команды ZCode, /ctx-doctor, zero telemetry; graphify — AMBIGUOUS, SHA256-кэш, --mode deep/--update/--wiki, worked/-вывод; multica — steer в текущий run (MiniMax Code в списке провайдеров), retries/timeouts, inbox только по решениям, review gates, usage per agent/issue.",
+    "evidence": "cairn-server-protocol.md (Hint/Intent/Reason/timeouts/reopen), autofa-detectors.md, autofa-taxonomy.md, context-mode-readme.md, graphify-readme.md, multica-readme.md"
+   },
+   "similarity": 0.25
+  },
+  {
+   "A": {
+    "id": "2",
+    "text": "Reopen — принять как предложено: completed → reopen → active с сохранением истории; в duet инициатор — человек/дирижёр, агент не инициирует",
+    "evidence": "cairn-server-protocol.md, состояние completed/reopen"
+   },
+   "B": {
+    "id": "MISSED",
+    "text": "Ресерч пропустил: (1) у Cairn есть жёсткий останов stopped с немедленной очисткой claim и reason и дыра worker_history — кандидат в протокол duet сильнее, чем lease; (2) hint у Cairn — канал не только человека, но и потребителей (оценка обстановки), что может конфликтовать с независимостью мнений до объединения; (3) AutoFA требует LLM-судью/независимую сессию Claude Code или Codex для behavior_purity и умеет abstain/coverage — без этого замер будет смещён; (4) context-mode меняет поведение агента (Code Mode: скрипт вместо чтения), а не только убирает байты; (5) у graphify три метки (EXTRACTED/INFERRED/AMBIGUOUS), а не две; (6) multica поддерживает MiniMax Code как провайдера (в отличие от context-mode) — «MiniMax нет» верно только для context-mode; (7) лицензии: context-mode ELv2, Cairn/AutoFA/graphify/multica в выдержках не зафиксированы.",
+    "evidence": "cairn-server-protocol.md (stopped/known issue/Hint), autofa-detectors.md (judge, abstain), context-mode-readme.md (Code Mode/лицензия), graphify-readme.md (теги), multica-readme.md (Steer)"
+   },
+   "similarity": 0.25
+  },
+  {
+   "A": {
+    "id": "2",
+    "text": "Reopen — принять как предложено: completed → reopen → active с сохранением истории; в duet инициатор — человек/дирижёр, агент не инициирует",
+    "evidence": "cairn-server-protocol.md, состояние completed/reopen"
+   },
+   "B": {
+    "id": "DUET-STATE",
+    "text": "Что противоречит состоянию duet: (1) HN-F8 «расход в quota.json» — сегодня quota.json заполняет человек как снимок остатков (AGENTS.md); автозапись расхода туда недопустима, нужен отдельный журнал; (2) HN-F11 «идентичный набор плагинов на обоих местах» — context-mode есть только для ZCode (MiniMax Code в списке отсутствует), а CAL-H4 не запущена из-за нехватки сборок; условие невыполнимо, если включает context-mode; (3) HN-F6 переписать train2 — train2 уже построен и отревьюен (4 незаявленных дефекта, замер отложен, calib/train2/ground-truth.md, D-013), переписывание ломает актив; (4) HN-F5 «постоянный офлайн-шаг evolve» — AutoFA не офлайн для LLM-детекторов и судьи, а квоты duet сейчас снимает человек; (5) HN-F10 установка плагина в ZCode — место ZCode ручное (ход выполняет сессия приложения, ответ через submit), эффект плагина не проверяется дирижёром автоматически; (6) HN-F14 шаг «train2 в detect(item)» до проверки хуков MCode — порядок расходится с зависимостями.",
+    "evidence": "AGENTS.md (quota.json, места, duet.py); context-mode-readme.md (11 агентов); autofa-detectors.md; состояние duet (промпт)"
+   },
+   "similarity": 0.25
+  },
+  {
+   "A": {
+    "id": "3",
+    "text": "Lease — принять с изменением (уточнение по источнику): в Cairn lease — это Project.reason, мьютекс только для суждения обо всём проекте, а не для любых тяжёлых ходов; в duet — lease для тяжёлых СУЖДЕНИЙ headless-мест, ручное место не накрываем, эскалация файлом",
+    "evidence": "cairn-server-protocol.md, Project.reason; HN-F3"
+   },
+   "B": {
+    "id": "HN-F2",
+    "text": "Принять с изменением. reopen + external_feedback подтверждены: только для completed, создаётся новый Fact-исправление и завершённый Intent с description=external_feedback (from наследует from завершающей грани, to — новый Fact), creator=worker=инициатор, проект → active, reason очищается. Но источник прямо удаляет завершающую грань и «не сохраняет в графе историю „был завершён однажды“»: append-only относится к Fact, а не к грани завершения. В duet с append-only журналом не удалять, а добавлять компенсирующую грань/запись в ledger либо фиксировать reopen в аудите вне графа.",
+    "evidence": "cairn-server-protocol.md, POST /projects/{project_id}/reopen; раздел Fact («只增不改»)"
+   },
+   "similarity": 0.25
+  },
+  {
+   "A": {
+    "id": "3",
+    "text": "Lease — принять с изменением (уточнение по источнику): в Cairn lease — это Project.reason, мьютекс только для суждения обо всём проекте, а не для любых тяжёлых ходов; в duet — lease для тяжёлых СУЖДЕНИЙ headless-мест, ручное место не накрываем, эскалация файлом",
+    "evidence": "cairn-server-protocol.md, Project.reason; HN-F3"
+   },
+   "B": {
+    "id": "EXTRA",
+    "text": "Источники дают сверх материала: Cairn — точные поля hint (id/content/creator/created_at), Project.reason lease {worker,trigger,started_at,last_heartbeat_at} с 409/идемпотентностью, intent_timeout/reason_timeout в секундах, stopped мгновенно чистит claim и reason, release сохраняет last_heartbeat_at, conclude атомарен, from не содержит goal, bootstrap-конвенция, export yaml/timeline; AutoFA — abstain()/coverage и conservative recall/FPR bounds (abstain отдельно от negative), ppv@π₀ и behavior_purity, helpers, независимая сессия Claude Code/Codex, regex timeout 0,1 с, evidence completeness и offsets, golden/reference patches вне evidence, failure_localisations; context-mode — Code Mode (агент пишет скрипт, в контекст идёт только напечатанное), хуки+MCP+skills, context.db на проект, ELv2, Node 24.15+, Git Bash, две команды ZCode, /ctx-doctor, zero telemetry; graphify — AMBIGUOUS, SHA256-кэш, --mode deep/--update/--wiki, worked/-вывод; multica — steer в текущий run (MiniMax Code в списке провайдеров), retries/timeouts, inbox только по решениям, review gates, usage per agent/issue.",
+    "evidence": "cairn-server-protocol.md (Hint/Intent/Reason/timeouts/reopen), autofa-detectors.md, autofa-taxonomy.md, context-mode-readme.md, graphify-readme.md, multica-readme.md"
+   },
+   "similarity": 0.25
+  },
+  {
+   "A": {
+    "id": "8",
+    "text": "Код multica — не применять (сервер+СУБД против файлов и stdlib)",
+    "evidence": "HN-F9"
+   },
+   "B": {
+    "id": "HN-F8",
+    "text": "Принять с изменением. Понятия подтверждены multica-readme: Execution log — «Replay every tool call, command, and error, timestamped», Usage analytics — стоимость по агенту и задаче, Inbox — «Get pinged when an agent needs a call, not for every step» (отсюда «доля пингов, требующих действия»). Но схема journal.jsonl {ts, seat, exchange, tool, args_digest, exit, tokens} — наша, в выдержке её нет; и «расход в quota.json» противоречит сегодняшнему duet: quota.json — снимок остатков, вписывает человек (AGENTS.md), автоматический расход туда писать нельзя — нужен отдельный journal/spend-файл.",
+    "evidence": "multica-readme.md, Execution log / Usage analytics / Inbox; AGENTS.md, карта файлов (quota.json); источник схему journal не подтверждает"
+   },
+   "similarity": 0.25
+  },
+  {
+   "A": {
+    "id": "8",
+    "text": "Код multica — не применять (сервер+СУБД против файлов и stdlib)",
+    "evidence": "HN-F9"
+   },
+   "B": {
+    "id": "HN-F14",
+    "text": "Принять с изменением. Порядок — наше решение, источник его не задаёт; из источников следуют три правки: (1) проверка хук-механики MCode должна идти до CAL-H4 и до установки context-mode (context-mode не поддерживает MCode, иначе A/B невалиден); (2) переписывание train2 в detect(item) не ставить шагом 3 — заменить адаптером после пилота CAL-FA (train2 уже актив D-013); (3) «офлайн» CAL-FA оговорить как regex-only или заложить LLM-судью и независимую сессию Claude Code/Codex в бюджет. Зависимость «спека 2 после 1» (hint меняет run-папку) — наша, источник не подтверждает. Предлагаю: 1 протокол-док → 2 хуки MCode → 3 CAL-FA → 4 graphify-пилот → 5 journal/расход (отдельно от quota.json) → 6 адаптер detect(item) (не переписывать train2) → 7 multica/Cairn-код не брать.",
+    "evidence": "порядок не в источниках; context-mode-readme.md (MCode нет); autofa-detectors.md (item=трейс); состояние duet (train2, D-013)"
+   },
+   "similarity": 0.25
+  },
+  {
+   "A": {
+    "id": "12",
+    "text": "Порядок §7 — принять с изменением: гейт хуков MCode и схема журнала первыми; протокол-док до CAL-FA (hint меняет формат run-папки); train2 — адаптер, не переписывание",
+    "evidence": "HN-F14"
+   },
+   "B": {
+    "id": "HN-F11",
+    "text": "Принять с изменением. Условие «идентичный набор плагинов на обоих местах» с context-mode невыполнимо: в списке 11 агентов context-mode есть ZCode и нет MiniMax Code; хуки ZCode ставятся hook-файлом, механика MCode не проверена. «Проверка хуков MCode (30 минут)» — наш план, источник не подтверждает. CAL-H4 запускать только при пустом наборе плагинов на обоих местах (или объявить асимметрию фактором эксперимента), а не после установки context-mode; проверку хуков — до CAL-H4.",
+    "evidence": "context-mode-readme.md, Install (11 агентов, ZCode, hook file); состояние duet (CAL-H4 не запущена)"
+   },
+   "similarity": 0.24
+  },
+  {
+   "A": {
+    "id": "5",
+    "text": "CAL-FA — принять с изменением (пилот на снимке корпуса ≥30 прогонов, порог 15% до разметки, ручной скан секретов снимка, воздержания отдельно); детекторы по источнику — detect(item) → bool с метаданными и autofa.trace.coverage, что совместимо с нашим train2-адаптером без переписывания",
+    "evidence": "autofa-detectors.md; HN-F5, HN-F6"
+   },
+   "B": {
+    "id": "DISC-2",
+    "text": "Расхождения материала с остальными источниками: (а) HN-F5 «офлайн» и «Apache-2.0+CC-BY-4.0» — LLM-детекторы/судья требуют llm_client/endpoint (в т.ч. behavior_judge_model), лицензии в выдержке нет; пороги 30/15%/<5% — не из источника; (б) HN-F7 «готовая формулировка preflight» — в выдержке autofa-detectors.md раздела/текста preflight нет (только keyword в шапке); (в) HN-F8 схема journal.jsonl — в выдержке multica-readme.md её нет, подтверждены только Execution log/Usage analytics/Inbox; (г) HN-F9 «сервер + СУБД» — стек в выдержке multica отсутствует; (д) HN-F10 `zcode plugins install` — источник даёт две команды, Node 24.15+, Git Bash, ELv2; цифры 42,1k/1,2M не видны; (е) HN-F12 tree-sitter/без LLM/162k/официальный MCode/ZCode через Agent Skills — в выдержке graphify не подтверждены; (ж) HN-F13 пропущен AMBIGUOUS; (з) HN-F15: лицензии Cairn в выдержке нет — источник не подтверждает, проверка нужна; у context-mode лицензия ELv2 (source-available).",
+    "evidence": "autofa-detectors.md, autofa-taxonomy.md, multica-readme.md, context-mode-readme.md, graphify-readme.md (соответствующие разделы)"
+   },
+   "similarity": 0.23
+  },
+  {
+   "A": {
+    "id": "6",
+    "text": "Preflight грейдера — принять с изменением (детерминированно: red-before-green + фиксация diff проверок, не LLM-судья)",
+    "evidence": "autofa-detectors.md, preflight; HN-F7"
+   },
+   "B": {
+    "id": "HN-F11",
+    "text": "Принять с изменением. Условие «идентичный набор плагинов на обоих местах» с context-mode невыполнимо: в списке 11 агентов context-mode есть ZCode и нет MiniMax Code; хуки ZCode ставятся hook-файлом, механика MCode не проверена. «Проверка хуков MCode (30 минут)» — наш план, источник не подтверждает. CAL-H4 запускать только при пустом наборе плагинов на обоих местах (или объявить асимметрию фактором эксперимента), а не после установки context-mode; проверку хуков — до CAL-H4.",
+    "evidence": "context-mode-readme.md, Install (11 агентов, ZCode, hook file); состояние duet (CAL-H4 не запущена)"
+   },
+   "similarity": 0.23
+  },
+  {
+   "A": {
+    "id": "9",
+    "text": "context-mode — решать человеку: установка меняет среду места (правило 11) и создаёт канал при снятой охране; по источнику — PreToolUse-порядок правил и OUTPUT_CAP существуют, Code Mode = «скрипт вместо сырого вывода» — идея в духе duet, но решение об установке не моё",
+    "evidence": "context-mode-readme.md; HN-F10"
+   },
+   "B": {
+    "id": "HN-F11",
+    "text": "Принять с изменением. Условие «идентичный набор плагинов на обоих местах» с context-mode невыполнимо: в списке 11 агентов context-mode есть ZCode и нет MiniMax Code; хуки ZCode ставятся hook-файлом, механика MCode не проверена. «Проверка хуков MCode (30 минут)» — наш план, источник не подтверждает. CAL-H4 запускать только при пустом наборе плагинов на обоих местах (или объявить асимметрию фактором эксперимента), а не после установки context-mode; проверку хуков — до CAL-H4.",
+    "evidence": "context-mode-readme.md, Install (11 агентов, ZCode, hook file); состояние duet (CAL-H4 не запущена)"
+   },
+   "similarity": 0.23
+  },
+  {
+   "A": {
+    "id": "9",
+    "text": "context-mode — решать человеку: установка меняет среду места (правило 11) и создаёт канал при снятой охране; по источнику — PreToolUse-порядок правил и OUTPUT_CAP существуют, Code Mode = «скрипт вместо сырого вывода» — идея в духе duet, но решение об установке не моё",
+    "evidence": "context-mode-readme.md; HN-F10"
+   },
+   "B": {
+    "id": "EXTRA",
+    "text": "Источники дают сверх материала: Cairn — точные поля hint (id/content/creator/created_at), Project.reason lease {worker,trigger,started_at,last_heartbeat_at} с 409/идемпотентностью, intent_timeout/reason_timeout в секундах, stopped мгновенно чистит claim и reason, release сохраняет last_heartbeat_at, conclude атомарен, from не содержит goal, bootstrap-конвенция, export yaml/timeline; AutoFA — abstain()/coverage и conservative recall/FPR bounds (abstain отдельно от negative), ppv@π₀ и behavior_purity, helpers, независимая сессия Claude Code/Codex, regex timeout 0,1 с, evidence completeness и offsets, golden/reference patches вне evidence, failure_localisations; context-mode — Code Mode (агент пишет скрипт, в контекст идёт только напечатанное), хуки+MCP+skills, context.db на проект, ELv2, Node 24.15+, Git Bash, две команды ZCode, /ctx-doctor, zero telemetry; graphify — AMBIGUOUS, SHA256-кэш, --mode deep/--update/--wiki, worked/-вывод; multica — steer в текущий run (MiniMax Code в списке провайдеров), retries/timeouts, inbox только по решениям, review gates, usage per agent/issue.",
+    "evidence": "cairn-server-protocol.md (Hint/Intent/Reason/timeouts/reopen), autofa-detectors.md, autofa-taxonomy.md, context-mode-readme.md, graphify-readme.md, multica-readme.md"
+   },
+   "similarity": 0.23
+  },
+  {
+   "A": {
+    "id": "1",
+    "text": "Hint — принять как предложено, источник подтверждает дословно: Hint вне графа, «написание возможно даже в stopped/completed», читается при следующем чтении; в duet это файл hints.jsonl в каталоге запуска, пишет человек",
+    "evidence": "cairn-server-protocol.md, разделы Hint и состояние проекта"
+   },
+   "B": {
+    "id": "HN-F12",
+    "text": "Принять с изменением. Источник подтверждает: graph.json — персистентный граф, GRAPH_REPORT.md (god nodes, связи, вопросы), SHA256-кэш на изменённые файлы, режимы --mode deep (агрессивнее INFERRED), --update (мерж), --wiki; бенчмарки даны с worked/ (сырьё и реальный вывод) и приглашением «run it yourself and verify». Не подтверждены выдержкой: tree-sitter AST, «без LLM», 162k звёзд, «MiniMax Code официально», «ZCode через Agent Skills — слабый канал» (в шапке только keyword Agent Skills). «Два графа не смешивать» — здравая наша позиция (в источнике графа протокола нет); пилот только на коде duet, бенчмарки проверять на duet-корпусе.",
+    "evidence": "graphify-readme.md, Worked examples / output tree / CLI modes / фраза про теги; остальное в выдержке не подтверждено"
+   },
+   "similarity": 0.22
+  },
+  {
+   "A": {
+    "id": "1",
+    "text": "Hint — принять как предложено, источник подтверждает дословно: Hint вне графа, «написание возможно даже в stopped/completed», читается при следующем чтении; в duet это файл hints.jsonl в каталоге запуска, пишет человек",
+    "evidence": "cairn-server-protocol.md, разделы Hint и состояние проекта"
+   },
+   "B": {
+    "id": "MISSED",
+    "text": "Ресерч пропустил: (1) у Cairn есть жёсткий останов stopped с немедленной очисткой claim и reason и дыра worker_history — кандидат в протокол duet сильнее, чем lease; (2) hint у Cairn — канал не только человека, но и потребителей (оценка обстановки), что может конфликтовать с независимостью мнений до объединения; (3) AutoFA требует LLM-судью/независимую сессию Claude Code или Codex для behavior_purity и умеет abstain/coverage — без этого замер будет смещён; (4) context-mode меняет поведение агента (Code Mode: скрипт вместо чтения), а не только убирает байты; (5) у graphify три метки (EXTRACTED/INFERRED/AMBIGUOUS), а не две; (6) multica поддерживает MiniMax Code как провайдера (в отличие от context-mode) — «MiniMax нет» верно только для context-mode; (7) лицензии: context-mode ELv2, Cairn/AutoFA/graphify/multica в выдержках не зафиксированы.",
+    "evidence": "cairn-server-protocol.md (stopped/known issue/Hint), autofa-detectors.md (judge, abstain), context-mode-readme.md (Code Mode/лицензия), graphify-readme.md (теги), multica-readme.md (Steer)"
+   },
+   "similarity": 0.22
+  },
+  {
+   "A": {
+    "id": "4",
+    "text": "Гиперрёбра cites — задел без весов: в источнике from — массив Fact id, весов нет вовсе; веса 2/1/½ — домыслы материала, не вносить до калибровки и до появления графа протокола",
+    "evidence": "cairn-server-protocol.md, Intent.from; HN-F4"
+   },
+   "B": {
+    "id": "HN-F2",
+    "text": "Принять с изменением. reopen + external_feedback подтверждены: только для completed, создаётся новый Fact-исправление и завершённый Intent с description=external_feedback (from наследует from завершающей грани, to — новый Fact), creator=worker=инициатор, проект → active, reason очищается. Но источник прямо удаляет завершающую грань и «не сохраняет в графе историю „был завершён однажды“»: append-only относится к Fact, а не к грани завершения. В duet с append-only журналом не удалять, а добавлять компенсирующую грань/запись в ledger либо фиксировать reopen в аудите вне графа.",
+    "evidence": "cairn-server-protocol.md, POST /projects/{project_id}/reopen; раздел Fact («只增不改»)"
+   },
+   "similarity": 0.22
+  },
+  {
+   "A": {
+    "id": "4",
+    "text": "Гиперрёбра cites — задел без весов: в источнике from — массив Fact id, весов нет вовсе; веса 2/1/½ — домыслы материала, не вносить до калибровки и до появления графа протокола",
+    "evidence": "cairn-server-protocol.md, Intent.from; HN-F4"
+   },
+   "B": {
+    "id": "EXTRA",
+    "text": "Источники дают сверх материала: Cairn — точные поля hint (id/content/creator/created_at), Project.reason lease {worker,trigger,started_at,last_heartbeat_at} с 409/идемпотентностью, intent_timeout/reason_timeout в секундах, stopped мгновенно чистит claim и reason, release сохраняет last_heartbeat_at, conclude атомарен, from не содержит goal, bootstrap-конвенция, export yaml/timeline; AutoFA — abstain()/coverage и conservative recall/FPR bounds (abstain отдельно от negative), ppv@π₀ и behavior_purity, helpers, независимая сессия Claude Code/Codex, regex timeout 0,1 с, evidence completeness и offsets, golden/reference patches вне evidence, failure_localisations; context-mode — Code Mode (агент пишет скрипт, в контекст идёт только напечатанное), хуки+MCP+skills, context.db на проект, ELv2, Node 24.15+, Git Bash, две команды ZCode, /ctx-doctor, zero telemetry; graphify — AMBIGUOUS, SHA256-кэш, --mode deep/--update/--wiki, worked/-вывод; multica — steer в текущий run (MiniMax Code в списке провайдеров), retries/timeouts, inbox только по решениям, review gates, usage per agent/issue.",
+    "evidence": "cairn-server-protocol.md (Hint/Intent/Reason/timeouts/reopen), autofa-detectors.md, autofa-taxonomy.md, context-mode-readme.md, graphify-readme.md, multica-readme.md"
+   },
+   "similarity": 0.22
+  },
+  {
+   "A": {
+    "id": "10",
+    "text": "Предусловие CAL-H4 (паритет плагинов, иначе A/B измеряет плагин) — принять как предложено; гейт хуков MCode уже закрыт 17.12: PreToolUse в mcode 0.8.5 нет → CAL-H4 без плагинов на обоих местах",
+    "evidence": "HN-F11"
+   },
+   "B": {
+    "id": "RISK",
+    "text": "Главный риск внедрения — фиктивный замер при внешне зелёных метриках: CAL-H4 с context-mode на одном ZCode нарушает идентичность плагинов (MCode не поддерживается), а CAL-FA с AutoFA требует LLM-судьи и независимой сессии Claude Code/Codex, не учтённых в «офлайне» и бюджете 6 вызовов/400k токенов; плюс установка ELv2-плагина в чужое место без решения владельца. Второй риск — потеря append-only-следа, если скопировать reopen буквально (удаление завершающей грани).",
+    "evidence": "context-mode-readme.md, Install (11 агентов, без MiniMax Code); autofa-detectors.md (llm_client, independent session); cairn-server-protocol.md, POST /reopen; состояние duet (CAL-H4 не запущена)"
+   },
+   "similarity": 0.22
+  },
+  {
+   "A": {
+    "id": "11",
+    "text": "Graphify — принять с изменением (одноразовый спайк с бюджетом, только граф кода; EXTRACTED/INFERRED — два состояния источника, в duet третий state «проверено кодом»; бенчмарки самопровозглашённые); tree-sitter для графа ПРОТОКОЛА не годится — там markdown/JSONL",
+    "evidence": "graphify-readme.md; HN-F12, HN-F13"
+   },
+   "B": {
+    "id": "DISC-2",
+    "text": "Расхождения материала с остальными источниками: (а) HN-F5 «офлайн» и «Apache-2.0+CC-BY-4.0» — LLM-детекторы/судья требуют llm_client/endpoint (в т.ч. behavior_judge_model), лицензии в выдержке нет; пороги 30/15%/<5% — не из источника; (б) HN-F7 «готовая формулировка preflight» — в выдержке autofa-detectors.md раздела/текста preflight нет (только keyword в шапке); (в) HN-F8 схема journal.jsonl — в выдержке multica-readme.md её нет, подтверждены только Execution log/Usage analytics/Inbox; (г) HN-F9 «сервер + СУБД» — стек в выдержке multica отсутствует; (д) HN-F10 `zcode plugins install` — источник даёт две команды, Node 24.15+, Git Bash, ELv2; цифры 42,1k/1,2M не видны; (е) HN-F12 tree-sitter/без LLM/162k/официальный MCode/ZCode через Agent Skills — в выдержке graphify не подтверждены; (ж) HN-F13 пропущен AMBIGUOUS; (з) HN-F15: лицензии Cairn в выдержке нет — источник не подтверждает, проверка нужна; у context-mode лицензия ELv2 (source-available).",
+    "evidence": "autofa-detectors.md, autofa-taxonomy.md, multica-readme.md, context-mode-readme.md, graphify-readme.md (соответствующие разделы)"
+   },
+   "similarity": 0.22
+  },
+  {
+   "A": {
+    "id": "3",
+    "text": "Lease — принять с изменением (уточнение по источнику): в Cairn lease — это Project.reason, мьютекс только для суждения обо всём проекте, а не для любых тяжёлых ходов; в duet — lease для тяжёлых СУЖДЕНИЙ headless-мест, ручное место не накрываем, эскалация файлом",
+    "evidence": "cairn-server-protocol.md, Project.reason; HN-F3"
+   },
+   "B": {
+    "id": "HN-F4",
+    "text": "Принять с изменением. «超边语义» подтверждена: from — массив Fact id, несколько id дают гиперребро «много источников → один to» с общими description/creator/worker; from не может включать goal. Весов источников (факт 2, задача 1, файл/запуск ½) в источнике нет — весовая часть источником не подтверждается. Взять форму гиперребра для cites; веса оставить отдельной конвенцией duet (или убрать), не приписывая Cairn.",
+    "evidence": "cairn-server-protocol.md, раздел Intent («超边语义», from — массив, from не содержит goal)"
+   },
+   "similarity": 0.21
+  },
+  {
+   "A": {
+    "id": "7",
+    "text": "Чеклист журнала multica — принять с изменением (расширять ledger.jsonl, не второй файл; quota.json остаётся ручным)",
+    "evidence": "HN-F8; D-013 по живым квотам"
+   },
+   "B": {
+    "id": "HN-F1",
+    "text": "Принять как предложено. Источник подтверждает hint как внешний по отношению к графу фактов ввод: поля id/content/creator/created_at видны в GET /projects/{id}, POST /hints разрешён при active, stopped и completed, новые подсказки видны при следующем чтении — это соответствует «дирижёр не блокируется, усваивается при следующем чтении». Поправки: файл hints.jsonl в run-папке — наша адаптация серверного ресурса; hint у Cairn может писать и потребитель (оценка обстановки); «человеко-минуты» — не из Cairn, а из proposals v1.1 §3.",
+    "evidence": "cairn-server-protocol.md, раздел Hint, POST /projects/{id}/hints, GET /projects/{id} (hints[])"
+   },
+   "similarity": 0.21
+  },
+  {
+   "A": {
+    "id": "7",
+    "text": "Чеклист журнала multica — принять с изменением (расширять ledger.jsonl, не второй файл; quota.json остаётся ручным)",
+    "evidence": "HN-F8; D-013 по живым квотам"
+   },
+   "B": {
+    "id": "HN-F4",
+    "text": "Принять с изменением. «超边语义» подтверждена: from — массив Fact id, несколько id дают гиперребро «много источников → один to» с общими description/creator/worker; from не может включать goal. Весов источников (факт 2, задача 1, файл/запуск ½) в источнике нет — весовая часть источником не подтверждается. Взять форму гиперребра для cites; веса оставить отдельной конвенцией duet (или убрать), не приписывая Cairn.",
+    "evidence": "cairn-server-protocol.md, раздел Intent («超边语义», from — массив, from не содержит goal)"
+   },
+   "similarity": 0.21
+  },
+  {
+   "A": {
+    "id": "7",
+    "text": "Чеклист журнала multica — принять с изменением (расширять ledger.jsonl, не второй файл; quota.json остаётся ручным)",
+    "evidence": "HN-F8; D-013 по живым квотам"
+   },
+   "B": {
+    "id": "HN-F6",
+    "text": "Принять с изменением. detect(item) в AutoFA — детектор для rollout/трейса (шаги, tool results, execution metadata; get_trajectory/get_trace_record), а train2 — артефакт с подсаженными дефектами, уже построенный и отревьюенный (4 незаявленных, замер отложен — calib/train2/ground-truth.md, D-013). Переписывать train2 в detect(item) не нужно, это ломает/дублирует актив. Правильнее сделать адаптер «наш прогон → AutoFA item/JSONL» и писать в detect(item) детекторы после пилота CAL-FA.",
+    "evidence": "autofa-detectors.md, Concepts и Detector contract (rollout/trace, get_trajectory); состояние duet: train2/D-013"
+   },
+   "similarity": 0.21
+  },
+  {
+   "A": {
+    "id": "7",
+    "text": "Чеклист журнала multica — принять с изменением (расширять ledger.jsonl, не второй файл; quota.json остаётся ручным)",
+    "evidence": "HN-F8; D-013 по живым квотам"
+   },
+   "B": {
+    "id": "HN-F12",
+    "text": "Принять с изменением. Источник подтверждает: graph.json — персистентный граф, GRAPH_REPORT.md (god nodes, связи, вопросы), SHA256-кэш на изменённые файлы, режимы --mode deep (агрессивнее INFERRED), --update (мерж), --wiki; бенчмарки даны с worked/ (сырьё и реальный вывод) и приглашением «run it yourself and verify». Не подтверждены выдержкой: tree-sitter AST, «без LLM», 162k звёзд, «MiniMax Code официально», «ZCode через Agent Skills — слабый канал» (в шапке только keyword Agent Skills). «Два графа не смешивать» — здравая наша позиция (в источнике графа протокола нет); пилот только на коде duet, бенчмарки проверять на duet-корпусе.",
+    "evidence": "graphify-readme.md, Worked examples / output tree / CLI modes / фраза про теги; остальное в выдержке не подтверждено"
+   },
+   "similarity": 0.21
+  },
+  {
+   "A": {
+    "id": "7",
+    "text": "Чеклист журнала multica — принять с изменением (расширять ledger.jsonl, не второй файл; quota.json остаётся ручным)",
+    "evidence": "HN-F8; D-013 по живым квотам"
+   },
+   "B": {
+    "id": "DUET-STATE",
+    "text": "Что противоречит состоянию duet: (1) HN-F8 «расход в quota.json» — сегодня quota.json заполняет человек как снимок остатков (AGENTS.md); автозапись расхода туда недопустима, нужен отдельный журнал; (2) HN-F11 «идентичный набор плагинов на обоих местах» — context-mode есть только для ZCode (MiniMax Code в списке отсутствует), а CAL-H4 не запущена из-за нехватки сборок; условие невыполнимо, если включает context-mode; (3) HN-F6 переписать train2 — train2 уже построен и отревьюен (4 незаявленных дефекта, замер отложен, calib/train2/ground-truth.md, D-013), переписывание ломает актив; (4) HN-F5 «постоянный офлайн-шаг evolve» — AutoFA не офлайн для LLM-детекторов и судьи, а квоты duet сейчас снимает человек; (5) HN-F10 установка плагина в ZCode — место ZCode ручное (ход выполняет сессия приложения, ответ через submit), эффект плагина не проверяется дирижёром автоматически; (6) HN-F14 шаг «train2 в detect(item)» до проверки хуков MCode — порядок расходится с зависимостями.",
+    "evidence": "AGENTS.md (quota.json, места, duet.py); context-mode-readme.md (11 агентов); autofa-detectors.md; состояние duet (промпт)"
+   },
+   "similarity": 0.21
+  },
+  {
+   "A": {
+    "id": "13",
+    "text": "Пропущено материалом: веса якорей в источнике Cairn отсутствуют (материал их придумал в переносе); lease уже (суждение, не ход); secrets-гейт на новые каналы при снятой охране",
+    "evidence": "cairn-server-protocol.md; HN-F3, HN-F4"
+   },
+   "B": {
+    "id": "EXTRA",
+    "text": "Источники дают сверх материала: Cairn — точные поля hint (id/content/creator/created_at), Project.reason lease {worker,trigger,started_at,last_heartbeat_at} с 409/идемпотентностью, intent_timeout/reason_timeout в секундах, stopped мгновенно чистит claim и reason, release сохраняет last_heartbeat_at, conclude атомарен, from не содержит goal, bootstrap-конвенция, export yaml/timeline; AutoFA — abstain()/coverage и conservative recall/FPR bounds (abstain отдельно от negative), ppv@π₀ и behavior_purity, helpers, независимая сессия Claude Code/Codex, regex timeout 0,1 с, evidence completeness и offsets, golden/reference patches вне evidence, failure_localisations; context-mode — Code Mode (агент пишет скрипт, в контекст идёт только напечатанное), хуки+MCP+skills, context.db на проект, ELv2, Node 24.15+, Git Bash, две команды ZCode, /ctx-doctor, zero telemetry; graphify — AMBIGUOUS, SHA256-кэш, --mode deep/--update/--wiki, worked/-вывод; multica — steer в текущий run (MiniMax Code в списке провайдеров), retries/timeouts, inbox только по решениям, review gates, usage per agent/issue.",
+    "evidence": "cairn-server-protocol.md (Hint/Intent/Reason/timeouts/reopen), autofa-detectors.md, autofa-taxonomy.md, context-mode-readme.md, graphify-readme.md, multica-readme.md"
+   },
+   "similarity": 0.21
+  },
+  {
+   "A": {
+    "id": "13",
+    "text": "Пропущено материалом: веса якорей в источнике Cairn отсутствуют (материал их придумал в переносе); lease уже (суждение, не ход); secrets-гейт на новые каналы при снятой охране",
+    "evidence": "cairn-server-protocol.md; HN-F3, HN-F4"
+   },
+   "B": {
+    "id": "MISSED",
+    "text": "Ресерч пропустил: (1) у Cairn есть жёсткий останов stopped с немедленной очисткой claim и reason и дыра worker_history — кандидат в протокол duet сильнее, чем lease; (2) hint у Cairn — канал не только человека, но и потребителей (оценка обстановки), что может конфликтовать с независимостью мнений до объединения; (3) AutoFA требует LLM-судью/независимую сессию Claude Code или Codex для behavior_purity и умеет abstain/coverage — без этого замер будет смещён; (4) context-mode меняет поведение агента (Code Mode: скрипт вместо чтения), а не только убирает байты; (5) у graphify три метки (EXTRACTED/INFERRED/AMBIGUOUS), а не две; (6) multica поддерживает MiniMax Code как провайдера (в отличие от context-mode) — «MiniMax нет» верно только для context-mode; (7) лицензии: context-mode ELv2, Cairn/AutoFA/graphify/multica в выдержках не зафиксированы.",
+    "evidence": "cairn-server-protocol.md (stopped/known issue/Hint), autofa-detectors.md (judge, abstain), context-mode-readme.md (Code Mode/лицензия), graphify-readme.md (теги), multica-readme.md (Steer)"
+   },
+   "similarity": 0.21
+  },
+  {
+   "A": {
+    "id": "9",
+    "text": "context-mode — решать человеку: установка меняет среду места (правило 11) и создаёт канал при снятой охране; по источнику — PreToolUse-порядок правил и OUTPUT_CAP существуют, Code Mode = «скрипт вместо сырого вывода» — идея в духе duet, но решение об установке не моё",
+    "evidence": "context-mode-readme.md; HN-F10"
+   },
+   "B": {
+    "id": "HN-F12",
+    "text": "Принять с изменением. Источник подтверждает: graph.json — персистентный граф, GRAPH_REPORT.md (god nodes, связи, вопросы), SHA256-кэш на изменённые файлы, режимы --mode deep (агрессивнее INFERRED), --update (мерж), --wiki; бенчмарки даны с worked/ (сырьё и реальный вывод) и приглашением «run it yourself and verify». Не подтверждены выдержкой: tree-sitter AST, «без LLM», 162k звёзд, «MiniMax Code официально», «ZCode через Agent Skills — слабый канал» (в шапке только keyword Agent Skills). «Два графа не смешивать» — здравая наша позиция (в источнике графа протокола нет); пилот только на коде duet, бенчмарки проверять на duet-корпусе.",
+    "evidence": "graphify-readme.md, Worked examples / output tree / CLI modes / фраза про теги; остальное в выдержке не подтверждено"
+   },
+   "similarity": 0.2
+  }
+ ],
+ "linked": [
+  {
+   "A": {
+    "id": "3",
+    "text": "Lease — принять с изменением (уточнение по источнику): в Cairn lease — это Project.reason, мьютекс только для суждения обо всём проекте, а не для любых тяжёлых ходов; в duet — lease для тяжёлых СУЖДЕНИЙ headless-мест, ручное место не накрываем, эскалация файлом",
+    "evidence": "cairn-server-protocol.md, Project.reason; HN-F3"
+   },
+   "B": {
+    "id": "DISC-1",
+    "text": "Расхождения материала с Cairn: (а) HN-F2 «ошибочный done не стирается (append-only)» — reopen удаляет завершающую грань и не хранит в графе историю завершения; append-only только к Fact; (б) HN-F3 «эскалируется» — тайм-аут лишь обнуляет worker до null, эскалации нет; worker_history — известная нереализованная проблема; (в) HN-F4 веса cites 2/1/½ — в источнике гиперребро from без весов; (г) HN-F1/F3 hint и lease в файлах run-папки — у Cairn это серверные ресурсы, файл — наша адаптация; hint может писать и потребитель.",
+    "evidence": "cairn-server-protocol.md, разделы Hint, Intent, POST /reopen, Project/Heartbeat/known issue"
+   },
+   "similarity": 0.17,
+   "shared": [
+    "HN-F3",
+    "cairn-server-protocol.md"
+   ]
+  },
+  {
+   "A": {
+    "id": "9",
+    "text": "context-mode — решать человеку: установка меняет среду места (правило 11) и создаёт канал при снятой охране; по источнику — PreToolUse-порядок правил и OUTPUT_CAP существуют, Code Mode = «скрипт вместо сырого вывода» — идея в духе duet, но решение об установке не моё",
+    "evidence": "context-mode-readme.md; HN-F10"
+   },
+   "B": {
+    "id": "DISC-2",
+    "text": "Расхождения материала с остальными источниками: (а) HN-F5 «офлайн» и «Apache-2.0+CC-BY-4.0» — LLM-детекторы/судья требуют llm_client/endpoint (в т.ч. behavior_judge_model), лицензии в выдержке нет; пороги 30/15%/<5% — не из источника; (б) HN-F7 «готовая формулировка preflight» — в выдержке autofa-detectors.md раздела/текста preflight нет (только keyword в шапке); (в) HN-F8 схема journal.jsonl — в выдержке multica-readme.md её нет, подтверждены только Execution log/Usage analytics/Inbox; (г) HN-F9 «сервер + СУБД» — стек в выдержке multica отсутствует; (д) HN-F10 `zcode plugins install` — источник даёт две команды, Node 24.15+, Git Bash, ELv2; цифры 42,1k/1,2M не видны; (е) HN-F12 tree-sitter/без LLM/162k/официальный MCode/ZCode через Agent Skills — в выдержке graphify не подтверждены; (ж) HN-F13 пропущен AMBIGUOUS; (з) HN-F15: лицензии Cairn в выдержке нет — источник не подтверждает, проверка нужна; у context-mode лицензия ELv2 (source-available).",
+    "evidence": "autofa-detectors.md, autofa-taxonomy.md, multica-readme.md, context-mode-readme.md, graphify-readme.md (соответствующие разделы)"
+   },
+   "similarity": 0.1,
+   "shared": [
+    "HN-F10",
+    "context-mode-readme.md"
+   ]
+  }
+ ],
+ "single": [
+  {
+   "A": {
+    "id": "7",
+    "text": "Чеклист журнала multica — принять с изменением (расширять ledger.jsonl, не второй файл; quota.json остаётся ручным)",
+    "evidence": "HN-F8; D-013 по живым квотам"
+   },
+   "B": {
+    "id": "DISC-2",
+    "text": "Расхождения материала с остальными источниками: (а) HN-F5 «офлайн» и «Apache-2.0+CC-BY-4.0» — LLM-детекторы/судья требуют llm_client/endpoint (в т.ч. behavior_judge_model), лицензии в выдержке нет; пороги 30/15%/<5% — не из источника; (б) HN-F7 «готовая формулировка preflight» — в выдержке autofa-detectors.md раздела/текста preflight нет (только keyword в шапке); (в) HN-F8 схема journal.jsonl — в выдержке multica-readme.md её нет, подтверждены только Execution log/Usage analytics/Inbox; (г) HN-F9 «сервер + СУБД» — стек в выдержке multica отсутствует; (д) HN-F10 `zcode plugins install` — источник даёт две команды, Node 24.15+, Git Bash, ELv2; цифры 42,1k/1,2M не видны; (е) HN-F12 tree-sitter/без LLM/162k/официальный MCode/ZCode через Agent Skills — в выдержке graphify не подтверждены; (ж) HN-F13 пропущен AMBIGUOUS; (з) HN-F15: лицензии Cairn в выдержке нет — источник не подтверждает, проверка нужна; у context-mode лицензия ELv2 (source-available).",
+    "evidence": "autofa-detectors.md, autofa-taxonomy.md, multica-readme.md, context-mode-readme.md, graphify-readme.md (соответствующие разделы)"
+   },
+   "similarity": 0.14,
+   "shared": [
+    "HN-F8"
+   ]
+  },
+  {
+   "A": {
+    "id": "14",
+    "text": "Главный риск прежний: четыре новых входа одновременно без базы замера",
+    "evidence": "HN-F14"
+   },
+   "B": {
+    "id": "DUET-STATE",
+    "text": "Что противоречит состоянию duet: (1) HN-F8 «расход в quota.json» — сегодня quota.json заполняет человек как снимок остатков (AGENTS.md); автозапись расхода туда недопустима, нужен отдельный журнал; (2) HN-F11 «идентичный набор плагинов на обоих местах» — context-mode есть только для ZCode (MiniMax Code в списке отсутствует), а CAL-H4 не запущена из-за нехватки сборок; условие невыполнимо, если включает context-mode; (3) HN-F6 переписать train2 — train2 уже построен и отревьюен (4 незаявленных дефекта, замер отложен, calib/train2/ground-truth.md, D-013), переписывание ломает актив; (4) HN-F5 «постоянный офлайн-шаг evolve» — AutoFA не офлайн для LLM-детекторов и судьи, а квоты duet сейчас снимает человек; (5) HN-F10 установка плагина в ZCode — место ZCode ручное (ход выполняет сессия приложения, ответ через submit), эффект плагина не проверяется дирижёром автоматически; (6) HN-F14 шаг «train2 в detect(item)» до проверки хуков MCode — порядок расходится с зависимостями.",
+    "evidence": "AGENTS.md (quota.json, места, duet.py); context-mode-readme.md (11 агентов); autofa-detectors.md; состояние duet (промпт)"
+   },
+   "similarity": 0.0,
+   "shared": [
+    "HN-F14"
+   ]
+  }
+ ],
+ "only_A": [],
+ "only_B": [
+  {
+   "id": "HN-F13",
+   "text": "Принять с изменением. Маппинг «автосвязка = INFERRED, подтверждение человеком = EXTRACTED» согласуется с «what was found vs guessed», но источник различает ТРИ метки: EXTRACTED, INFERRED и AMBIGUOUS. В материале AMBIGUOUS пропущен — добавить третью категорию (спорные/неоднозначные) и не выдавать маппинг за определение источника.",
+   "evidence": "graphify-readme.md, раздел про теги рёбер («Every edge is tagged EXTRACTED, INFERRED, or AMBIGUOUS»)"
+  }
+ ],
+ "contradictions": [],
+ "confidence": {
+  "zcode": 0.72,
+  "mcode": 0.7
+ },
+ "stop": "completed"
+}
