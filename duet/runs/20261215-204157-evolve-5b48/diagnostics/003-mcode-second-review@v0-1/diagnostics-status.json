@@ -1,0 +1,16 @@
+{
+  "version": "0.8.5",
+  "runId": "exec_turn_mxozrpto_r295dx",
+  "sessionId": "mvs_efa0c0971d0a4dcbb33c8ef2b21ef094",
+  "turnId": "turn_mxozrpto_r295dx",
+  "modelSteps": 3,
+  "toolCalls": 27,
+  "lastActivityAt": 1797356969787,
+  "droppedOperations": 0,
+  "unfinishedOperations": [],
+  "exitCode": 0,
+  "shutdownComplete": true,
+  "recoveryReady": false,
+  "diagnosticsComplete": true,
+  "droppedEventCount": 0
+}

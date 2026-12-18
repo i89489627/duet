@@ -1,0 +1,55 @@
+{
+  "id": "D-003",
+  "goal": "Межмодельное ревью протокола «Дуэт»: MiniMax смотрит на артефакт, написанный ZCode, и ищет то, чего автор не видит.",
+  "requirements": [
+    "Эффективный протокол взаимодействия ZCode и MiniMax Code на подписках владельца, включая совместное использование среды и инструментов",
+    "Диалог и рассуждение без лупов и циклов",
+    "Мозговой штурм без напрасной траты лимитов подписок",
+    "Синергия двух фронтирных моделей в задачах исследований и разработки",
+    "Роли определены, гипотезы критикуются, тесты проводятся",
+    "Владельца не отвлекать; лимиты подписок контролируются, промо-акции учитываются",
+    "Установка глобальных пакетов — не полномочие агента",
+    "Документы не обещают того, чего код не делает",
+    "Протокол учитывает сильные стороны и ограничения самого MiniMax Code: headless exec, права, сессии, кэш, окна квот M Plan"
+  ],
+  "constraints": [
+    "Windows, Git Bash; для node и python нужны пути Windows",
+    "Оба харнесса официальные; доступ к подпискам только через логин харнесса",
+    "Репозиторий без remote; в master интегрирует человек",
+    "Критик работает в своём worktree от зафиксированного HEAD и видит только его"
+  ],
+  "artifact_files": [
+    "AGENTS.md",
+    "duet/README.md",
+    "duet/lessons.md",
+    "duet/reviews/D-001-zcode-critique.md",
+    "duet/reviews/D-002-zcode-v2-review.md",
+    "duet/protocol/01-principles.md",
+    "duet/protocol/02-roles.md",
+    "duet/protocol/03-exchanges.md",
+    "duet/protocol/04-environment.md",
+    "duet/protocol/05-budget.md",
+    "duet/protocol/06-evidence.md",
+    "duet/roles/second-review.md",
+    "duet/roles/second-independent.md",
+    "duet/roles/rebuttal.md",
+    "duet/roles/brainstorm-novel.md",
+    "duet/roles/brainstorm-feasible.md",
+    "duet/roles/score-options.md",
+    "duet/roles/redteam.md",
+    "duet/roles/handoff-produce.md",
+    "duet/roles/handoff-continue.md",
+    "duet/roles/driver-build.md",
+    "duet/specs/TEMPLATE.spec.json",
+    "tools/duet/duet.py",
+    "tools/duet/tests/test_duet.py",
+    "tools/duet/mock_seat.py",
+    "tools/duet/seats.json"
+  ],
+  "seats": {"A": "zcode", "B": "mcode"},
+  "risk": "T2",
+  "budget": {"max_calls": 2, "max_tokens": 1200000, "max_seconds": 1800},
+  "checks": [
+    {"id": "tests", "cmd": "python -X utf8 -m unittest discover -s tools/duet/tests -t .", "expect_exit": 0, "timeout": 300}
+  ]
+}

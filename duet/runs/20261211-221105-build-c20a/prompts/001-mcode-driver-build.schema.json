@@ -1,0 +1,22 @@
+{
+ "type": "object",
+ "required": [
+  "summary",
+  "open_questions"
+ ],
+ "properties": {
+  "summary": {
+   "type": "string"
+  },
+  "artifact": {
+   "type": "string"
+  },
+  "open_questions": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "maxItems": 12
+  }
+ }
+}

@@ -46,18 +46,21 @@ def _str(node):
 
 def _loop_binds(target, it):
     """Переменные цели и строковые константы, которые им даёт литеральный кортеж: {имя: множество};
-    пусто, если итератор не литеральный кортеж/список или хотя бы один его элемент (включая элементы
-    кортежных строк) — не строковая константа: звёздочка, имя и т. п. (ревью REVIEW-FIXES3, M4/F5)."""
+    имя не привязывается, если итератор не литеральный кортеж/список или значение на его месте —
+    не строковая константа (число, имя, звёздочка); у кортежной цели позиции решаются отдельно,
+    но только если все элементы итератора — кортежи/списки длины цели (ревью REVIEW-FIXES3, M4/F5)."""
     if not isinstance(it, (ast.Tuple, ast.List)):
         return {}
     if isinstance(target, ast.Tuple):
         if not it.elts or not all(isinstance(r, (ast.Tuple, ast.List))
-                                  and len(r.elts) == len(target.elts)
-                                  and all(_str(e) for e in r.elts) for r in it.elts):
+                                  and len(r.elts) == len(target.elts) for r in it.elts):
             return {}
         rows = it.elts
-        return {t.id: {r.elts[k].value for r in rows}
-                for k, t in enumerate(target.elts) if isinstance(t, ast.Name)}
+        out = {}
+        for k, t in enumerate(target.elts):
+            if isinstance(t, ast.Name) and all(_str(r.elts[k]) for r in rows):
+                out[t.id] = {r.elts[k].value for r in rows}
+        return out
     if isinstance(target, ast.Name):
         if not all(_str(e) for e in it.elts):
             return {}
@@ -67,13 +70,13 @@ def _loop_binds(target, it):
 
 def _loop_ctx(ctx, target, it):
     """Контекст для тела цикла и операторов после него: литеральный кортеж привязывает имена цели
-    к строкам, а нелитеральный (или с нестроковыми элементами) затеняет их — прежняя связь имени
-    с литералом не переживает for key in windows (ревью REVIEW-FIXES2, M4/F3; REVIEW-FIXES3, M4/F5)."""
-    binds = _loop_binds(target, it)
-    if binds:
-        return dict(ctx, **binds)
+    к строкам (у кортежной цели — по позициям), а остальные имена цели затеняет — прежняя связь
+    имени с литералом не переживает for key in windows или нестроковый элемент (ревью REVIEW-FIXES2,
+    M4/F3; REVIEW-FIXES3, M4/F5)."""
     names = {n.id for n in ast.walk(target) if isinstance(n, ast.Name)}
-    return {k: v for k, v in ctx.items() if k not in names}
+    out = {k: v for k, v in ctx.items() if k not in names}
+    out.update(_loop_binds(target, it))
+    return out
 
 
 def _fstring_keys(node, ctx):
@@ -83,8 +86,9 @@ def _fstring_keys(node, ctx):
     for part in node.values:
         if isinstance(part, ast.Constant) and isinstance(part.value, str):
             out = [s + part.value for s in out]
+        # !s — тождество для строк, ключ не меняет (решение по M4 F6); в Python 3.13 conversion — код символа
         elif isinstance(part, ast.FormattedValue) and isinstance(part.value, ast.Name) \
-                and part.conversion in (-1, None) and part.format_spec is None \
+                and part.conversion in (-1, None, "s", ord("s")) and part.format_spec is None \
                 and ctx.get(part.value.id) and all(isinstance(v, str) for v in ctx[part.value.id]):
             out = [s + v for s in out for v in sorted(ctx[part.value.id])]
         else:
@@ -101,67 +105,117 @@ def keys_read(scope, receiver):
     def ours(n):  # сам объект или доступ к нему через точку: spec, run.spec, self.spec
         return (isinstance(n, ast.Name) and n.id in receiver) or (isinstance(n, ast.Attribute) and n.attr in receiver)
 
+    def key_link(n):
+        """Звено чтения ключа: get/pop/setdefault с ключом или индекс со строкой, именем или f-строкой.
+        Срез ast.Slice ключом не является и цепочку рвёт (ревью REVIEW-FIXES3, M4/F3)."""
+        if isinstance(n, ast.Call):
+            return isinstance(n.func, ast.Attribute) and n.func.attr in GETTERS and bool(n.args)
+        return isinstance(n, ast.Subscript) and (_str(n.slice) or isinstance(n.slice, (ast.Name, ast.JoinedStr)))
+
+    def chain_root(n):
+        """Чтение ключа по цепочке: спускаемся по приёмнику, пока звено — чтение ключа; сделав хотя бы шаг,
+        смотрим, упирается ли цепочка в наш объект (ревью REVIEW-FIXES3, M4/F3)."""
+        steps = 0
+        while key_link(n):
+            n = n.func.value if isinstance(n, ast.Call) else n.value
+            steps += 1
+        return steps > 0 and ours(n)
+
+    def whole_call(n):
+        """Вызов, читающий объект целиком: keys/values/items, копия/контейнер/итератор/сериализация.
+        set и len не выборки: перечисление имён для валидации и размер — не потребление ключей (M4/F4)."""
+        if not isinstance(n, ast.Call):
+            return False
+        f = n.func
+        if isinstance(f, ast.Attribute):
+            if f.attr in ("keys", "values", "items") and not n.args and ours(f.value):
+                return True
+            if f.attr == "copy" and not n.args and ours(f.value):
+                return True
+            if f.attr == "deepcopy" and isinstance(f.value, ast.Name) and f.value.id == "copy" \
+                    and n.args and ours(n.args[0]):
+                return True
+            if f.attr == "dumps" and isinstance(f.value, ast.Name) and f.value.id == "json" \
+                    and n.args and ours(n.args[0]):
+                return True
+            return False
+        return isinstance(f, ast.Name) and f.id in ("dict", "list", "tuple", "sorted", "iter") \
+            and bool(n.args) and ours(n.args[0])
+
+    def validation_items(n):
+        """x.items() if isinstance(x, dict) else () — перечисление имён для валидации, а не потребление
+        ключей: так spec_problem проверяет неизвестные ключи бюджета (решение записано, M4/F4)."""
+        t = n.test
+        return isinstance(n, ast.IfExp) and isinstance(t, ast.Call) and isinstance(t.func, ast.Name) \
+            and t.func.id == "isinstance" and len(t.args) == 2 and ours(t.args[0]) \
+            and isinstance(t.args[1], ast.Name) and t.args[1].id == "dict" \
+            and whole_call(n.body) and isinstance(n.orelse, ast.Tuple) and not n.orelse.elts
+
     def visit(node, ctx):
         incoming = ctx
+        if isinstance(node, ast.IfExp) and validation_items(node):
+            return ctx
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+            for child in ast.iter_child_nodes(node.slice):  # приёмник среза не чтение ключа, но границы среза — выражения
+                visit(child, ctx)
+            return ctx  # срез — не чтение ключа и цепочку рвёт: spec.get("context_files", [])[:12] (M4/F3)
         if isinstance(node, ast.For):
-            if ours(node.iter):  # перебор объекта целиком, а не чтение ключа (ревью REVIEW-FIXES2, M4/F4)
+            if ours(node.iter) or whole_call(node.iter):  # перебор объекта целиком, а не чтение ключа (REVIEW-FIXES2, M4/F4)
                 bad.append((node.lineno, "чтение объекта целиком"))
             post = _loop_ctx(ctx, node.target, node.iter)
             c = post
             for stmt in node.body:
                 c = visit(stmt, c)
-            end_body = c
             for stmt in node.orelse:
                 c = visit(stmt, c)
             body_stmts = set(node.body) | set(node.orelse)
+            skip = node.iter if whole_call(node.iter) else None
             for child in ast.iter_child_nodes(node):
-                if child not in body_stmts:
+                if child not in body_stmts and child is not skip:
                     visit(child, incoming)
-            return end_body
+            return c
         if isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)):
             c = ctx
+            skip = set()
             for gen in node.generators:
-                if ours(gen.iter):
+                if ours(gen.iter) or whole_call(gen.iter):
                     bad.append((node.lineno, "чтение объекта целиком"))
+                if whole_call(gen.iter):
+                    skip.add(gen.iter)
                 c = _loop_ctx(c, gen.target, gen.iter)
             for child in ast.iter_child_nodes(node):
-                visit(child, c)
+                if child not in skip:
+                    visit(child, c)
             return incoming
+        elif isinstance(node, ast.Call) and whole_call(node):
+            bad.append((node.lineno, "чтение объекта целиком"))  # spec.copy(), dict(spec), spec.items() (M4/F4)
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                and node.func.attr in GETTERS and isinstance(node.func.value, ast.Call) \
-                and isinstance(node.func.value.func, ast.Attribute) \
-                and node.func.value.func.attr in GETTERS and ours(node.func.value.func.value):
-            bad.append((node.lineno, "чтение ключа по цепочке"))  # spec.get("budget", {}).get("x") (F4)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "dict" \
-                and node.args and ours(node.args[0]):
-            bad.append((node.lineno, "чтение объекта целиком"))  # dict(spec) (F4)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                and node.func.attr == "copy" and not node.args and ours(node.func.value):
-            bad.append((node.lineno, "чтение объекта целиком"))  # spec.copy() (F4)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                and node.func.attr in GETTERS and node.args and ours(node.func.value):
-            key = node.args[0]
-            if _str(key):
-                read.add(key.value)
-            elif isinstance(key, ast.Name) and ctx.get(key.id):
-                read.update(ctx[key.id])
-            elif isinstance(key, ast.JoinedStr) and _fstring_keys(key, ctx):
-                read.update(_fstring_keys(key, ctx))
-            else:
-                bad.append((node.lineno, "ключ — не строка и не переменная литерального цикла"))
-        elif isinstance(node, ast.Subscript) and ours(node.value):
-            key = node.slice
-            if _str(key):
-                read.add(key.value)
-            elif isinstance(key, ast.Name) and ctx.get(key.id):
-                read.update(ctx[key.id])
-            elif isinstance(key, ast.JoinedStr) and _fstring_keys(key, ctx):
-                read.update(_fstring_keys(key, ctx))
-            else:
-                bad.append((node.lineno, "индекс — не строка и не переменная литерального цикла"))
-        elif isinstance(node, ast.Subscript) and isinstance(node.value, ast.Subscript) \
-                and ours(node.value.value) and _str(node.slice):
-            bad.append((node.lineno, "чтение ключа по цепочке"))  # self.spec["budget"]["max_tokens_30d"] (F4)
+                and node.func.attr in GETTERS and node.args:
+            if ours(node.func.value):
+                key = node.args[0]
+                if _str(key):
+                    read.add(key.value)
+                elif isinstance(key, ast.Name) and ctx.get(key.id):
+                    read.update(ctx[key.id])
+                elif isinstance(key, ast.JoinedStr) and _fstring_keys(key, ctx):
+                    read.update(_fstring_keys(key, ctx))
+                else:
+                    bad.append((node.lineno, "ключ — не строка и не переменная литерального цикла"))
+            elif chain_root(node.func.value):
+                bad.append((node.lineno, "чтение ключа по цепочке"))  # spec.get("budget", {}).get(key) (M4/F3)
+        elif isinstance(node, ast.Subscript):
+            if ours(node.value):
+                key = node.slice
+                if _str(key):
+                    read.add(key.value)
+                elif isinstance(key, ast.Name) and ctx.get(key.id):
+                    read.update(ctx[key.id])
+                elif isinstance(key, ast.JoinedStr) and _fstring_keys(key, ctx):
+                    read.update(_fstring_keys(key, ctx))
+                else:
+                    bad.append((node.lineno, "индекс — не строка и не переменная литерального цикла"))
+            elif chain_root(node.value):
+                bad.append((node.lineno, "чтение ключа по цепочке"))  # spec["budget"][key], spec.get("budget")["x"] (M4/F3)
         elif isinstance(node, ast.keyword) and node.arg is None and ours(node.value):
             bad.append((node.lineno, "распаковка **"))
         elif isinstance(node, ast.Dict):  # {**spec} — то же чтение всех ключей (ревью REVIEW-FIXES, F9)
@@ -4189,11 +4243,10 @@ class SpecCheck(Base):
             checks=[{"id": "t", "cmd": "true"}, {"id": "u", "cmd": "true", "expect_exitt": 1}]))
         self.assertEqual(duet.spec_problem({"goal": "ok"}, self.cfg), [])  # без budget, checks и risk — умолчания
         self.assertEqual(duet.spec_problem([1], self.cfg), ["спецификация: объект JSON"])
-        for cmd in ([], [""], ["  "], [1]):  # список команд: части — строки, вместе непусто; [] — отказ (D-013, F2; F5)
-            self.assertIn("checks[1].cmd: непустая строка", self.refuse(checks=[{"id": "t", "cmd": cmd}]))
+        for cmd in ([], [""], ["  "], [1], ["", "python"], ["python", " "]):  # список команд: части — непустые строки, вместе непусто; [] — отказ (D-013, F2, F5; M4, F8)
+            self.assertIn("checks[1].cmd: непустой список непустых строк",
+                          self.refuse(checks=[{"id": "t", "cmd": cmd}]))
         self.assertEqual(duet.spec_problem({"checks": [{"id": "t", "cmd": ["python", "-V"]}]}, self.cfg), [])
-        for cmd in (["", "python"], ["python", " "]):  # каждая часть — непустая строка (ревью REVIEW-FIXES, F1)
-            self.assertIn("checks[1].cmd: непустая строка", self.refuse(checks=[{"id": "t", "cmd": cmd}]))
         self.assertIn("seats: имя места — строка, получено list",  # список вместо имени — отказ, не трассировка (F4)
                      self.refuse(seats={"A": ["mcode"]}))
         self.assertIn("seat_models: объект вида", self.refuse(seat_models=[]))  # falsy не-словарь — не умолчание (F4)
@@ -4203,6 +4256,15 @@ class SpecCheck(Base):
         self.assertIn("seat_flags.nope: неизвестное место — имена из конфига мест",  # то же для флагов (M4, Q1)
                       self.refuse(seat_flags={"nope": ["--no-ptc"]}))
         self.assertEqual(duet.spec_problem({"seat_models": {"A": "m"}, "seat_flags": {"A": ["--no-ptc"]}}, self.cfg), [])
+
+    def test_place_names_differ_from_slots(self):
+        """Проверка знает имена мест из конфига (A, B), а не роли-слоты driver/critic:
+        раскладка на свои места проходит, роль вместо имени места в seat_models — отказ (M4, F7)."""
+        spec = {"seats": {"driver": "A", "critic": "B"}, "seat_models": {"A": "m"}}
+        self.assertEqual(duet.spec_problem(spec, self.cfg), [])
+        spec["seat_models"] = {"driver": "m"}
+        self.assertEqual(duet.spec_problem(spec, self.cfg),
+                         ["seat_models.driver: неизвестное место — имена из конфига мест"])
 
     def test_merge_is_refused_and_the_template_does_not_carry_it(self):
         """merge был в шаблоне, но код его не читал: в master интеграция — релиз вне запуска. Молча принять
@@ -4256,11 +4318,18 @@ class SpecCheck(Base):
         planted_budget = ast.parse('def budget_left(spec):\n'
                                    '    budget = spec.get("budget", {})\n'
                                    '    for key in ("5h", "7d"):\n'
-                                   '        budget.get(f"max_tokens_{key!r}")\n'  # conversion/format_spec — не ключи (M4, F3)
+                                   '        budget.get(f"max_tokens_{key!r}")\n'  # причина — conversion/format_spec: не ключ (M4, F3)
+                                   '        budget.get(f"max_tokens_{key:>8}")\n'  # причина — format_spec: ключ не тот (M4, F6)
                                    '    return budget.get("max_tokens_30d")\n')
         self.assertEqual(keys_read(planted_budget, ("budget",)),
                          ({"max_tokens_30d"},
-                          [(4, "ключ — не строка и не переменная литерального цикла")]))
+                          [(4, "ключ — не строка и не переменная литерального цикла"),
+                           (5, "ключ — не строка и не переменная литерального цикла")]))
+        planted_s = ast.parse('def budget_left(spec):\n'  # !s — тождество для строк, ключ не меняет (решение по M4 F6)
+                              '    for key in ("5h", "7d"):\n'
+                              '        spec.get(f"max_tokens_{key!s}")\n')
+        self.assertEqual(keys_read(planted_s, ("spec",)),
+                         ({"max_tokens_5h", "max_tokens_7d"}, []))
         cread = set()
         for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
             for scope, var in check_loops(fn):
@@ -4306,8 +4375,8 @@ class SpecCheck(Base):
             "    spec.get(f'max_tokens_{key}')\n")
         self.assertEqual(keys_read(nested, ("spec",)),
                          ({"max_tokens_5h", "max_tokens_7d"},
-                          [(4, "ключ — не строка и не переменная литерального цикла"),
-                           (5, "ключ — не строка и не переменная литерального цикла")]))
+                          [(5, "ключ — не строка и не переменная литерального цикла"),
+                           (6, "ключ — не строка и не переменная литерального цикла")]))
         chain = ast.parse("def f(self, run):\n"  # чтения по цепочке (ревью REVIEW-FIXES2, M4, F4)
                           "    self.spec['budget']['max_tokens_30d']\n"
                           "    run.spec.get('budget', {}).get('max_tokens_30d')\n")
@@ -4321,6 +4390,29 @@ class SpecCheck(Base):
         self.assertEqual(keys_read(whole, ("spec",)),
                          (set(), [(2, "чтение объекта целиком"), (3, "чтение объекта целиком"),
                                   (4, "чтение объекта целиком")]))
+
+        chains = ast.parse(
+            "def f(spec, key):\n"
+            "    a = spec['budget'].get('max_tokens_30d')\n"
+            "    b = spec.get('budget')['max_tokens_30d']\n"
+            "    c = spec['budget'][key]\n"
+            "    d = spec.get('context_files', [])[:12]\n")
+        self.assertEqual(keys_read(chains, ("spec",)),
+                         ({"budget"}, [(2, "чтение ключа по цепочке"), (3, "чтение ключа по цепочке"),
+                                       (4, "чтение ключа по цепочке")]))  # срез [:12] цепочкой не считается
+        whole = ast.parse(
+            "def f(spec):\n"
+            "    a = list(spec)\n"
+            "    b = sorted(spec)\n"
+            "    c = json.dumps(spec)\n"
+            "    for k, v in spec.items():\n"
+            "        spec.get(k)\n"
+            "    e = set(spec)\n"
+            "    n = len(spec)\n")
+        self.assertEqual(keys_read(whole, ("spec",)),
+                         (set(), [(2, "чтение объекта целиком"), (3, "чтение объекта целиком"),
+                                  (4, "чтение объекта целиком"), (5, "чтение объекта целиком"),
+                                  (6, "ключ — не строка и не переменная литерального цикла")]))  # set/len — не выборки
 
     def test_readme_names_every_spec_key(self):
         """Отказ отсылает к таблице «Ключи спецификации» duet/README.md: множество ключей первого столбца

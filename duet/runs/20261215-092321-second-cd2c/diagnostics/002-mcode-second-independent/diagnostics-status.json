@@ -1,0 +1,16 @@
+{
+  "version": "0.8.5",
+  "runId": "exec_turn_mxobias3_ta5xji",
+  "sessionId": "mvs_0b4d677209034a279cccf4cd906343b6",
+  "turnId": "turn_mxobias3_ta5xji",
+  "modelSteps": 1,
+  "toolCalls": 0,
+  "lastActivityAt": 1797316203493,
+  "droppedOperations": 0,
+  "unfinishedOperations": [],
+  "exitCode": 0,
+  "shutdownComplete": true,
+  "recoveryReady": false,
+  "diagnosticsComplete": true,
+  "droppedEventCount": 0
+}

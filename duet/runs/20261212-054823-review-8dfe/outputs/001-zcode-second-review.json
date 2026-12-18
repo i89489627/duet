@@ -1,0 +1,53 @@
+{
+ "sig": "0fd99fa461b8",
+ "stamp": "bbfe90a79534",
+ "run": "20261212-054823-review-8dfe",
+ "seat": "zcode",
+ "role": "second-review",
+ "model_cfg": null,
+ "raw": "{\n  \"verdict\": \"request_changes\",\n  \"findings\": [\n    {\n      \"severity\": \"S1\",\n      \"anchor\": \"retry.py:17\",\n      \"claim\": \"with_retry не сохраняет пойманное исключение: в except-блоке (retry.py:14-15) стоит pass, `last` остаётся None, и после исчерпания попыток `raise last` поднимает TypeError («exceptions must derive from BaseException»), а не реальную ошибку op. Документированное поведение «поднимает последнее исключение» нарушено, причина сбоя теряется.\",\n      \"fix\": \"В except-блоке сохранить исключение: `except Exception as e:` и `last = e` вместо pass; тогда `raise last` после цикла поднимет исходное исключение.\"\n    },\n    {\n      \"severity\": \"S2\",\n      \"anchor\": \"retry.py:22\",\n      \"claim\": \"retry_until игнорирует base_delay: delay инициализируется нулём, и `delay = delay * 2` (retry.py:29) оставляет его нулём навсегда — фактически time.sleep(0), попытки идут без задержки; заявленный экспоненциальный backoff не работает вовсе.\",\n      \"fix\": \"Инициализировать `delay = base_delay` и сначала спать текущую задержку, затем удваивать (например, `time.sleep(delay); delay *= 2`), чтобы последовательность была base, 2*base, 4*base.\"\n    },\n    {\n      \"severity\": \"S2\",\n      \"anchor\": \"retry.py:31\",\n      \"claim\": \"retry_until проглатывает ошибку: после исчерпания попыток возвращает None, хотя докстринг обещает поведение «как with_retry» (который поднимает исключение); неудачный вызов неотличим от op, легитимно вернувшей None.\",\n      \"fix\": \"Запоминать последнее исключение в общем except-блоке и после цикла выполнять `raise last` вместо `return None`.\"\n    },\n    {\n      \"severity\": \"S3\",\n      \"anchor\": \"retry.py:16\",\n      \"claim\": \"time.sleep выполняется и после последней неудачной попытки: перед raise добавляется бесполезная задержка (при attempts=3 — лишние 4*base_delay секунд); та же проблема в retry_until (retry.py:30).\",\n      \"fix\": \"Спать только между попытками: `if i < attempts - 1: time.sleep(delay)` (и удваивать задержку только если следующая попытка будет).\"\n    },\n    {\n      \"severity\": \"S3\",\n      \"anchor\": \"retry.py:17\",\n      \"claim\": \"При attempts < 1 цикл не выполняется и `raise last` с last=None даёт TypeError вместо понятной ошибки аргумента; после исправления захвата исключения краевой случай остаётся.\",\n      \"fix\": \"Добавить валидацию в начале функции: `if attempts < 1: raise ValueError('attempts must be >= 1')`.\"\n    }\n  ],\n  \"questions\": []\n}\n",
+ "parsed": {
+  "verdict": "request_changes",
+  "findings": [
+   {
+    "severity": "S1",
+    "anchor": "retry.py:17",
+    "claim": "with_retry не сохраняет пойманное исключение: в except-блоке (retry.py:14-15) стоит pass, `last` остаётся None, и после исчерпания попыток `raise last` поднимает TypeError («exceptions must derive from BaseException»), а не реальную ошибку op. Документированное поведение «поднимает последнее исключение» нарушено, причина сбоя теряется.",
+    "fix": "В except-блоке сохранить исключение: `except Exception as e:` и `last = e` вместо pass; тогда `raise last` после цикла поднимет исходное исключение."
+   },
+   {
+    "severity": "S2",
+    "anchor": "retry.py:22",
+    "claim": "retry_until игнорирует base_delay: delay инициализируется нулём, и `delay = delay * 2` (retry.py:29) оставляет его нулём навсегда — фактически time.sleep(0), попытки идут без задержки; заявленный экспоненциальный backoff не работает вовсе.",
+    "fix": "Инициализировать `delay = base_delay` и сначала спать текущую задержку, затем удваивать (например, `time.sleep(delay); delay *= 2`), чтобы последовательность была base, 2*base, 4*base."
+   },
+   {
+    "severity": "S2",
+    "anchor": "retry.py:31",
+    "claim": "retry_until проглатывает ошибку: после исчерпания попыток возвращает None, хотя докстринг обещает поведение «как with_retry» (который поднимает исключение); неудачный вызов неотличим от op, легитимно вернувшей None.",
+    "fix": "Запоминать последнее исключение в общем except-блоке и после цикла выполнять `raise last` вместо `return None`."
+   },
+   {
+    "severity": "S3",
+    "anchor": "retry.py:16",
+    "claim": "time.sleep выполняется и после последней неудачной попытки: перед raise добавляется бесполезная задержка (при attempts=3 — лишние 4*base_delay секунд); та же проблема в retry_until (retry.py:30).",
+    "fix": "Спать только между попытками: `if i < attempts - 1: time.sleep(delay)` (и удваивать задержку только если следующая попытка будет)."
+   },
+   {
+    "severity": "S3",
+    "anchor": "retry.py:17",
+    "claim": "При attempts < 1 цикл не выполняется и `raise last` с last=None даёт TypeError вместо понятной ошибки аргумента; после исправления захвата исключения краевой случай остаётся.",
+    "fix": "Добавить валидацию в начале функции: `if attempts < 1: raise ValueError('attempts must be >= 1')`."
+   }
+  ],
+  "questions": []
+ },
+ "errors": [],
+ "usage": {
+  "input": 53000,
+  "output": 5700,
+  "cache": 0
+ },
+ "model": "manual",
+ "usage_estimated": false
+}

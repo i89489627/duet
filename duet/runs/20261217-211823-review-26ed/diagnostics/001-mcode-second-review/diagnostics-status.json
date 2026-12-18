@@ -1,0 +1,16 @@
+{
+  "version": "0.8.5",
+  "runId": "exec_turn_mxrvxsug_foynoe",
+  "sessionId": "mvs_e2239e965a8f47638785be0ece439b8c",
+  "turnId": "turn_mxrvxsug_foynoe",
+  "modelSteps": 1,
+  "toolCalls": 0,
+  "lastActivityAt": 1797532016901,
+  "droppedOperations": 0,
+  "unfinishedOperations": [],
+  "exitCode": 0,
+  "shutdownComplete": true,
+  "recoveryReady": false,
+  "diagnosticsComplete": true,
+  "droppedEventCount": 0
+}

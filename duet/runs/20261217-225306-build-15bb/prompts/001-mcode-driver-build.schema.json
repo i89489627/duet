@@ -1,0 +1,48 @@
+{
+ "type": "object",
+ "required": [
+  "summary",
+  "open_questions"
+ ],
+ "properties": {
+  "summary": {
+   "type": "string"
+  },
+  "artifact": {
+   "type": "string"
+  },
+  "open_questions": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "maxItems": 12
+  },
+  "used": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "maxItems": 60
+  },
+  "answers": {
+   "type": "array",
+   "maxItems": 6,
+   "items": {
+    "type": "object",
+    "required": [
+     "q",
+     "a"
+    ],
+    "properties": {
+     "q": {
+      "type": "string"
+     },
+     "a": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,31 @@
+{
+ "type": "object",
+ "required": [
+  "scores"
+ ],
+ "properties": {
+  "scores": {
+   "type": "array",
+   "maxItems": 40,
+   "items": {
+    "type": "object",
+    "required": [
+     "option_id",
+     "criteria",
+     "reason"
+    ],
+    "properties": {
+     "option_id": {
+      "type": "string"
+     },
+     "criteria": {
+      "type": "object"
+     },
+     "reason": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

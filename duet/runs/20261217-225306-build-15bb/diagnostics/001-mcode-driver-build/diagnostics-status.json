@@ -1,0 +1,29 @@
+{
+  "version": "0.8.5",
+  "runId": "exec_turn_mxrz8eyg_jr4d40",
+  "sessionId": "mvs_4f42003e70f54833ba1d622d0494b302",
+  "turnId": "turn_mxrz8eyg_jr4d40",
+  "modelSteps": 8,
+  "toolCalls": 37,
+  "lastActivityAt": 1797537299049,
+  "droppedOperations": 0,
+  "unfinishedOperations": [
+    {
+      "operationId": "call_function_8me9cb9khe9c_1",
+      "kind": "tool",
+      "startedAtMs": 1797537298734,
+      "elapsedMs": 79609.69900000001
+    },
+    {
+      "operationId": "1dbb5e74-6f11-4858-a529-321d34764d71",
+      "kind": "tool",
+      "startedAtMs": 1797537299049,
+      "elapsedMs": 79293.99350000001
+    }
+  ],
+  "exitCode": 6,
+  "shutdownComplete": true,
+  "recoveryReady": true,
+  "diagnosticsComplete": true,
+  "droppedEventCount": 0
+}

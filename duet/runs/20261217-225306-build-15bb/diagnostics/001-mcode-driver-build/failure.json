@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "modelSteps": 8,
+  "toolCalls": 37,
+  "lastActivityAt": 1797537299049,
+  "droppedOperations": 0,
+  "unfinishedOperations": [
+    {
+      "operationId": "call_function_8me9cb9khe9c_1",
+      "kind": "tool",
+      "startedAtMs": 1797537298734,
+      "elapsedMs": 78037.2594
+    },
+    {
+      "operationId": "1dbb5e74-6f11-4858-a529-321d34764d71",
+      "kind": "tool",
+      "startedAtMs": 1797537299049,
+      "elapsedMs": 77721.55230000001
+    }
+  ],
+  "kind": "answer_excluded",
+  "messageId": "29577313-a111-4591-a04f-1d9bb33156c1",
+  "reason": "tool_calls",
+  "retainedAnswer": false,
+  "status": "timeout",
+  "answerBytes": 0,
+  "savedBytes": 0,
+  "truncated": false,
+  "redacted": true
+}

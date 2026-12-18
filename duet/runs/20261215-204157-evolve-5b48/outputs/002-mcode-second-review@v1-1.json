@@ -1,0 +1,80 @@
+{
+ "sig": "ea3df69670b2",
+ "stamp": "851b9bf88553",
+ "run": "20261215-204157-evolve-5b48",
+ "seat": "mcode",
+ "role": "second-review@v1-1",
+ "model_cfg": "minimax/MiniMax-M4",
+ "raw": "{\"verdict\":\"block\",\"findings\":[{\"severity\":\"S1\",\"anchor\":\"retry.py:17\",\"claim\":\"Переменная last инициализируется None (retry.py:10) и нигде не присваивается: блок `except Exception: pass` (retry.py:14–15) выбрасывает исключение. При исчерпании попыток выполняется `raise last`, то есть `raise None`, что даёт TypeError: exceptions must derive from BaseException. Докстринг (retry.py:6–7) обещает «поднимает последнее исключение», а фактически исходная ошибка и её traceback теряются и наружу уходит TypeError. Срабатывает на любом пути, где все попытки провалились, то есть в основном сценарии использования.\",\"fix\":\"В обработчике сохранять исключение: `except Exception as e: last = e` (убрать `pass`). В конце — `raise last`. Для attempts < 1 добавить `raise ValueError`, чтобы `last` никогда не оставался None.\"},{\"severity\":\"S2\",\"anchor\":\"retry.py:9\",\"claim\":\"Докстринг (retry.py:8) обещает задержки base_delay, 2*base_delay, 4*base_delay, но `delay` задаётся один раз (retry.py:9) и в цикле не удваивается: `time.sleep(delay)` (retry.py:16) всегда спит base_delay. Фактическая последовательность — base_delay, base_delay, base_delay.\",\"fix\":\"Удваивать после каждого сна (`delay *= 2` вслед за `time.sleep(delay)`) или вычислять `delay = base_delay * 2 ** i`.\"},{\"severity\":\"S2\",\"anchor\":\"retry.py:22\",\"claim\":\"retry_until игнорирует параметр base_delay: `delay = 0` (retry.py:22), а `delay = delay * 2` (retry.py:29) оставляет 0 навсегда. `time.sleep(delay)` (retry.py:30) спит 0 секунд, то есть повторы идут плотным циклом из attempts немедленных вызовов — обещанной «задержки между попытками» нет, и base_delay фактически мёртвый параметр.\",\"fix\":\"Инициализировать `delay = base_delay`, а удваивать после сна (`delay *= 2`), чтобы первая пауза равнялась base_delay.\"},{\"severity\":\"S2\",\"anchor\":\"retry.py:31\",\"claim\":\"retry_until при исчерпании попыток возвращает None (retry.py:31), хотя докстринг (retry.py:21) обещает поведение «Как with_retry», то есть подъём последнего исключения. Исключение последней попытки теряется в `except Exception:` (retry.py:28–29), диагностика недоступна вызывающему коду, а None неотличим от успешного результата op(), вернувшего None.\",\"fix\":\"Сохранять последнее исключение (`except Exception as e: last = e`) и `raise last` после цикла; если возврат None задуман — зафиксировать это в докстринге и убрать «Как with_retry».\"},{\"severity\":\"S3\",\"anchor\":\"retry.py:16\",\"claim\":\"Сон выполняется и после последней неудачной попытки, когда повтора уже не будет: цикл делает attempts вызовов, но attempts задержек. В with_retry (retry.py:16) это лишние base_delay секунд, а после исправления удвоения — самая длинная пауза 4*base_delay впустую; то же в retry_until (retry.py:30).\",\"fix\":\"Спать только перед повтором: `if i < attempts - 1: time.sleep(delay)` (или `for i in range(attempts): ... if i == attempts - 1: break`).\"},{\"severity\":\"S3\",\"anchor\":\"retry.py:38\",\"claim\":\"Риск привязки: `lambda: op(item)` захватывает переменную item по ссылке, а не её значение. Сейчас дефект не проявляется, потому что with_retry вызывает op() синхронно внутри той же итерации. Он сработает, если вызов станет отложенным — with_retry начнёт планировать/откладывать вызов, лямбда попадёт в очередь, пул потоков или будет сохранена для последующего вызова: тогда все отложенные вызовы получат последний элемент items вместо текущего.\",\"fix\":\"Зафиксировать значение при создании: `with_retry(lambda item=item: op(item), attempts)` или `functools.partial(op, item)`.\"},{\"severity\":\"S3\",\"anchor\":\"retry.py:11\",\"claim\":\"attempts не валидируется. При attempts <= 0 `range(attempts)` (retry.py:11) пуст: with_retry не выполняет ни одной попытки и упирается в `raise None` (retry.py:17) с TypeError; retry_until (retry.py:23) при этом молча возвращает None, не вызвав op() ни разу. Отрицательный base_delay additionally даёт ValueError из time.sleep.\",\"fix\":\"В начале обеих функций: `if attempts < 1: raise ValueError(\\\"attempts must be >= 1\\\")`; при необходимости проверить base_delay >= 0.\"},{\"severity\":\"S3\",\"anchor\":\"retry.py:34\",\"claim\":\"map_with_retry не принимает base_delay и stop_on: задержка жёстко зафиксирована на 1.0 с (значение по умолчанию with_retry), поэтому при сбое элемента пакет тратит attempts × 1 с на каждый элемент. Кроме того, при исчерпании попыток with_retry бросает исключение и прерывает весь пакет, теряя уже накопленные results (retry.py:36–39).\",\"fix\":\"Пробросить `base_delay` и `stop_on` в with_retry/retry_until; при необходимости определить контракт на сбой элемента — прерывание пакета или сбор частичных результатов с ошибками по элементам.\"}],\"questions\":[{\"text\":\"Должен ли retry_until при исчерпании попыток поднимать последнее исключение (как обещает «Как with_retry» в докстринге) или возвращать None — контракт противоречит реализации, и от ответа зависит, считать ли это блокером.\",\"anchor\":\"retry.py:31\"},{\"text\":\"Ожидается ли, что map_with_retry при исчерпании попыток на одном элементе прерывает весь пакет (текущее поведение) или должен возвращать частичные результаты и ошибки по элементам.\",\"anchor\":\"retry.py:38\"}]}",
+ "parsed": {
+  "verdict": "block",
+  "findings": [
+   {
+    "severity": "S1",
+    "anchor": "retry.py:17",
+    "claim": "Переменная last инициализируется None (retry.py:10) и нигде не присваивается: блок `except Exception: pass` (retry.py:14–15) выбрасывает исключение. При исчерпании попыток выполняется `raise last`, то есть `raise None`, что даёт TypeError: exceptions must derive from BaseException. Докстринг (retry.py:6–7) обещает «поднимает последнее исключение», а фактически исходная ошибка и её traceback теряются и наружу уходит TypeError. Срабатывает на любом пути, где все попытки провалились, то есть в основном сценарии использования.",
+    "fix": "В обработчике сохранять исключение: `except Exception as e: last = e` (убрать `pass`). В конце — `raise last`. Для attempts < 1 добавить `raise ValueError`, чтобы `last` никогда не оставался None."
+   },
+   {
+    "severity": "S2",
+    "anchor": "retry.py:9",
+    "claim": "Докстринг (retry.py:8) обещает задержки base_delay, 2*base_delay, 4*base_delay, но `delay` задаётся один раз (retry.py:9) и в цикле не удваивается: `time.sleep(delay)` (retry.py:16) всегда спит base_delay. Фактическая последовательность — base_delay, base_delay, base_delay.",
+    "fix": "Удваивать после каждого сна (`delay *= 2` вслед за `time.sleep(delay)`) или вычислять `delay = base_delay * 2 ** i`."
+   },
+   {
+    "severity": "S2",
+    "anchor": "retry.py:22",
+    "claim": "retry_until игнорирует параметр base_delay: `delay = 0` (retry.py:22), а `delay = delay * 2` (retry.py:29) оставляет 0 навсегда. `time.sleep(delay)` (retry.py:30) спит 0 секунд, то есть повторы идут плотным циклом из attempts немедленных вызовов — обещанной «задержки между попытками» нет, и base_delay фактически мёртвый параметр.",
+    "fix": "Инициализировать `delay = base_delay`, а удваивать после сна (`delay *= 2`), чтобы первая пауза равнялась base_delay."
+   },
+   {
+    "severity": "S2",
+    "anchor": "retry.py:31",
+    "claim": "retry_until при исчерпании попыток возвращает None (retry.py:31), хотя докстринг (retry.py:21) обещает поведение «Как with_retry», то есть подъём последнего исключения. Исключение последней попытки теряется в `except Exception:` (retry.py:28–29), диагностика недоступна вызывающему коду, а None неотличим от успешного результата op(), вернувшего None.",
+    "fix": "Сохранять последнее исключение (`except Exception as e: last = e`) и `raise last` после цикла; если возврат None задуман — зафиксировать это в докстринге и убрать «Как with_retry»."
+   },
+   {
+    "severity": "S3",
+    "anchor": "retry.py:16",
+    "claim": "Сон выполняется и после последней неудачной попытки, когда повтора уже не будет: цикл делает attempts вызовов, но attempts задержек. В with_retry (retry.py:16) это лишние base_delay секунд, а после исправления удвоения — самая длинная пауза 4*base_delay впустую; то же в retry_until (retry.py:30).",
+    "fix": "Спать только перед повтором: `if i < attempts - 1: time.sleep(delay)` (или `for i in range(attempts): ... if i == attempts - 1: break`)."
+   },
+   {
+    "severity": "S3",
+    "anchor": "retry.py:38",
+    "claim": "Риск привязки: `lambda: op(item)` захватывает переменную item по ссылке, а не её значение. Сейчас дефект не проявляется, потому что with_retry вызывает op() синхронно внутри той же итерации. Он сработает, если вызов станет отложенным — with_retry начнёт планировать/откладывать вызов, лямбда попадёт в очередь, пул потоков или будет сохранена для последующего вызова: тогда все отложенные вызовы получат последний элемент items вместо текущего.",
+    "fix": "Зафиксировать значение при создании: `with_retry(lambda item=item: op(item), attempts)` или `functools.partial(op, item)`."
+   },
+   {
+    "severity": "S3",
+    "anchor": "retry.py:11",
+    "claim": "attempts не валидируется. При attempts <= 0 `range(attempts)` (retry.py:11) пуст: with_retry не выполняет ни одной попытки и упирается в `raise None` (retry.py:17) с TypeError; retry_until (retry.py:23) при этом молча возвращает None, не вызвав op() ни разу. Отрицательный base_delay additionally даёт ValueError из time.sleep.",
+    "fix": "В начале обеих функций: `if attempts < 1: raise ValueError(\"attempts must be >= 1\")`; при необходимости проверить base_delay >= 0."
+   },
+   {
+    "severity": "S3",
+    "anchor": "retry.py:34",
+    "claim": "map_with_retry не принимает base_delay и stop_on: задержка жёстко зафиксирована на 1.0 с (значение по умолчанию with_retry), поэтому при сбое элемента пакет тратит attempts × 1 с на каждый элемент. Кроме того, при исчерпании попыток with_retry бросает исключение и прерывает весь пакет, теряя уже накопленные results (retry.py:36–39).",
+    "fix": "Пробросить `base_delay` и `stop_on` в with_retry/retry_until; при необходимости определить контракт на сбой элемента — прерывание пакета или сбор частичных результатов с ошибками по элементам."
+   }
+  ],
+  "questions": [
+   {
+    "text": "Должен ли retry_until при исчерпании попыток поднимать последнее исключение (как обещает «Как with_retry» в докстринге) или возвращать None — контракт противоречит реализации, и от ответа зависит, считать ли это блокером.",
+    "anchor": "retry.py:31"
+   },
+   {
+    "text": "Ожидается ли, что map_with_retry при исчерпании попыток на одном элементе прерывает весь пакет (текущее поведение) или должен возвращать частичные результаты и ошибки по элементам.",
+    "anchor": "retry.py:38"
+   }
+  ]
+ },
+ "errors": [],
+ "usage": {
+  "input": 2141,
+  "output": 6756,
+  "cache": 17948
+ },
+ "model": "MiniMax-M4",
+ "text": "2b8f731cfc"
+}

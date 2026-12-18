@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+duet/runs/*/prompts/
+duet/runs/*/outputs/
+duet/runs/*/diagnostics/

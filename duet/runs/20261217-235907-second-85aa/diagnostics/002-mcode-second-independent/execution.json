@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "version": "0.8.5",
+  "sessionId": "mvs_ab13f3fb16e34dbe96ce1d9ba5d95b08",
+  "turnId": "turn_mxs1m7ok_akwp4r",
+  "runId": "exec_turn_mxs1m7ok_akwp4r",
+  "startedAt": 1797541195635,
+  "model": {
+    "providerId": "minimax",
+    "modelId": "DeepSeek-Flash",
+    "variant": "thinking",
+    "providerSource": "provider",
+    "providerKind": "minimax-managed"
+  },
+  "status": "succeeded",
+  "durationMs": 65698,
+  "endedAt": 1797541262961,
+  "shutdownComplete": true,
+  "exitCode": 0
+}

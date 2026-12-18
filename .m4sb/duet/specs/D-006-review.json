@@ -1,0 +1,39 @@
+{
+  "id": "D-006",
+  "goal": "Кросс-ревью шага 0 из D-005: классы ролей в конфиг, advisor-off для механики, --dry-run, whatif, снимок квот, общая память с проверкой якорей.",
+  "requirements": [
+    "Реализовано ровно пять механизмов шага 0 и ничего сверх: role_classes в seats.json (умолчания дирижёра сохранены), advisor_off_roles вырезает --advisor парой токенов, --dry-run оценивает ходы без вызова мест и без записи в журнал/кэш, whatif пересчитывает кредиты по ledger с политикой {место: модель}, memory_findings проверяет якоря записей duet/memory/*.md и не блокирует статус",
+    "Нет регрессий: перенос ответов из кэша (sig, tree_stamp, cached_answer), бюджетные проверки budget_left, ручное место submit/resume, лексическое сравнение — поведение прежнее",
+    "Тесты покрывают каждый механизм; весь набор зелёный (check:tests)",
+    "Соответствие протоколу: принципы 01-principles.md (якорь у записи, один писатель, необратимое — человек), лимиты ходов 03-exchanges.md",
+    "Безопасность: dry-run и whatif не делают внешних вызовов и не пишут в duet/runs окна квот; секреты не попадают в новые выводы"
+  ],
+  "constraints": [
+    "Критик только читает; правки — через находки с якорями",
+    "Дифф хода — в отдельном входе: оценивай изменения, а не весь файл целиком"
+  ],
+  "artifact_files": [
+    "tools/duet/duet.py",
+    "tools/duet/seats.json",
+    "tools/duet/tests/test_duet.py",
+    "duet/memory/README.md",
+    "duet/quota.json",
+    "AGENTS.md",
+    "duet/protocol/02-roles.md",
+    "duet/protocol/03-exchanges.md",
+    "duet/protocol/05-budget.md"
+  ],
+  "seats": {
+    "A": "zcode",
+    "B": "mcode"
+  },
+  "risk": "T1",
+  "budget": {
+    "max_calls": 1,
+    "max_tokens": 1500000,
+    "max_seconds": 1800
+  },
+  "checks": [
+    {"id": "tests", "cmd": ["python", "-B", "-m", "unittest", "discover", "-s", "tools/duet/tests", "-t", "."], "watch": ["tools/duet/duet.py", "tools/duet/tests/"]}
+  ]
+}

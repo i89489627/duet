@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "version": "0.8.5",
+  "sessionId": "mvs_cd003fd08ba74d0082c9c3fe47142fc8",
+  "turnId": "turn_mxo2h6aq_inbic4",
+  "runId": "exec_turn_mxo2h6aq_inbic4",
+  "startedAt": 1797300774639,
+  "model": {
+    "providerId": "minimax",
+    "modelId": "MiniMax-M4",
+    "variant": "thinking",
+    "providerSource": "provider",
+    "providerKind": "minimax-managed"
+  },
+  "status": "succeeded",
+  "durationMs": 97060,
+  "endedAt": 1797300873627,
+  "shutdownComplete": true,
+  "exitCode": 0
+}

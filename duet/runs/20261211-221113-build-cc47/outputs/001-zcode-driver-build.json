@@ -1,0 +1,21 @@
+{
+ "sig": "f260c03fcaa6",
+ "stamp": null,
+ "run": "20261211-221113-build-cc47",
+ "seat": "zcode",
+ "role": "driver-build",
+ "model_cfg": null,
+ "raw": "{\"summary\": \"Создан stats.py с функцией median: сортировка, средний элемент или среднее двух средних, ValueError на пустом списке.\", \"open_questions\": []}",
+ "parsed": {
+  "summary": "Создан stats.py с функцией median: сортировка, средний элемент или среднее двух средних, ValueError на пустом списке.",
+  "open_questions": []
+ },
+ "errors": [],
+ "usage": {
+  "input": 721,
+  "output": 53,
+  "cache": 0
+ },
+ "model": "manual",
+ "usage_estimated": true
+}

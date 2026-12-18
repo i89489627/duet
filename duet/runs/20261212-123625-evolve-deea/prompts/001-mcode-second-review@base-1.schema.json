@@ -1,0 +1,68 @@
+{
+ "type": "object",
+ "required": [
+  "verdict",
+  "findings",
+  "questions"
+ ],
+ "properties": {
+  "verdict": {
+   "type": "string",
+   "enum": [
+    "approve",
+    "request_changes",
+    "block"
+   ]
+  },
+  "findings": {
+   "type": "array",
+   "maxItems": 40,
+   "items": {
+    "type": "object",
+    "required": [
+     "severity",
+     "anchor",
+     "claim",
+     "fix"
+    ],
+    "properties": {
+     "severity": {
+      "type": "string",
+      "enum": [
+       "S1",
+       "S2",
+       "S3"
+      ]
+     },
+     "anchor": {
+      "type": "string"
+     },
+     "claim": {
+      "type": "string"
+     },
+     "fix": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "questions": {
+   "type": "array",
+   "maxItems": 3,
+   "items": {
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "properties": {
+     "text": {
+      "type": "string"
+     },
+     "anchor": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

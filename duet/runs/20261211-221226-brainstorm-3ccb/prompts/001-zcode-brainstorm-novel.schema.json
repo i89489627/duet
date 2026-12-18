@@ -1,0 +1,30 @@
+{
+ "type": "object",
+ "required": [
+  "options"
+ ],
+ "properties": {
+  "options": {
+   "type": "array",
+   "maxItems": 12,
+   "items": {
+    "type": "object",
+    "required": [
+     "title",
+     "idea"
+    ],
+    "properties": {
+     "title": {
+      "type": "string"
+     },
+     "idea": {
+      "type": "string"
+     },
+     "risks": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

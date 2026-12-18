@@ -1,0 +1,31 @@
+{
+ "type": "object",
+ "required": [
+  "fatal_flaws",
+  "verdict"
+ ],
+ "properties": {
+  "fatal_flaws": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "maxItems": 20
+  },
+  "mitigations": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "maxItems": 20
+  },
+  "verdict": {
+   "type": "string",
+   "enum": [
+    "keep",
+    "revise",
+    "drop"
+   ]
+  }
+ }
+}

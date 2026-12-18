@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "version": "0.8.5",
+  "sessionId": "mvs_698aaf6734d14486b6fedefd6bcdac09",
+  "turnId": "turn_mxs1plhd_w3765n",
+  "runId": "exec_turn_mxs1plhd_w3765n",
+  "startedAt": 1797541353460,
+  "model": {
+    "providerId": "minimax",
+    "modelId": "DeepSeek-Flash",
+    "variant": "thinking",
+    "providerSource": "provider",
+    "providerKind": "minimax-managed"
+  },
+  "status": "succeeded",
+  "durationMs": 60697,
+  "endedAt": 1797541415767,
+  "shutdownComplete": true,
+  "exitCode": 0
+}

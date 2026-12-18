@@ -1,0 +1,59 @@
+{
+ "sig": "d8a92af2c938",
+ "stamp": "2aefa64705ad",
+ "run": "20261211-205233-review-9774",
+ "seat": "zcode",
+ "role": "second-review",
+ "model_cfg": null,
+ "raw": "{\n  \"verdict\": \"request_changes\",\n  \"findings\": [\n    {\n      \"severity\": \"S1\",\n      \"anchor\": \"C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:14\",\n      \"claim\": \"grep -c возвращает код выхода 1 при отсутствии совпадений (лог без строк ERROR), а set -euo pipefail (строка 4) завершает скрипт на первом таком файле: остальные логи не обрабатываются, TOTAL и summary не записываются.\",\n      \"fix\": \"Гасить код выхода в цикле: grep -ci ERROR \\\"$f\\\" > \\\"$OUT/$DATE.count\\\" || true\"\n    },\n    {\n      \"severity\": \"S1\",\n      \"anchor\": \"C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:14\",\n      \"claim\": \"Все итерации цикла пишут через > в один и тот же файл \\\"$OUT/$DATE.count\\\": в нём остаётся только счётчик последнего *.log, поэтому TOTAL (строка 17) — не сумма по логам, а счётчик последнего файла; задача «собирает счётчики ошибок из логов» не выполняется.\",\n      \"fix\": \"Писать в уникальные файлы: \\\"$OUT/$(basename \\\"$f\\\" .log)-$DATE.count\\\", либо накапливать сумму в переменной внутри цикла и записать один раз после done.\"\n    },\n    {\n      \"severity\": \"S2\",\n      \"anchor\": \"C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:20\",\n      \"claim\": \"Заявленный KEEP_DAYS=30 (строка 8) не используется: удаление идёт по -mtime +7, то есть отчёты живут 7 дней вместо обещанных в шапке 30; кроме того, summary-*.txt в find не попадают и удаляются никогда, накапливаясь бесконечно.\",\n      \"fix\": \"find \\\"$OUT\\\" \\\\( -name '*.count' -o -name 'summary-*.txt' \\\\) -mtime +$KEEP_DAYS -delete\"\n    },\n    {\n      \"severity\": \"S2\",\n      \"anchor\": \"C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:13\",\n      \"claim\": \"Без shopt -s nullglob при отсутствии *.log в $SRC цикл выполняется один раз с литеральным шаблоном: grep на несуществующем файле падает, и set -e завершает скрипт ошибкой вместо корректного прохода с нулевым итогом.\",\n      \"fix\": \"Добавить shopt -s nullglob перед циклом и при пустом списке файлов записать в summary total=0.\"\n    },\n    {\n      \"severity\": \"S3\",\n      \"anchor\": \"C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:18\",\n      \"claim\": \"Дозапись >> в summary-$DATE.txt при повторном запуске скрипта в тот же день добавляет дублирующую строку с той же датой — дневная сводка засоряется.\",\n      \"fix\": \"Для дневной сводки использовать > (одна строка в день) либо включить время в запись: \\\"date=$DATE $(date +%T) total=$TOTAL\\\".\"\n    },\n    {\n      \"severity\": \"S3\",\n      \"anchor\": \"C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:22\",\n      \"claim\": \"chmod 644 делает отчёты об ошибках читаемыми всеми пользователями системы; тексты ошибок часто содержат пути, токены в URL и стек-трейсы — потенциальная утечка информации.\",\n      \"fix\": \"Ограничить доступ владельцем: chmod 600 \\\"$OUT\\\"/*.count \\\"$OUT\\\"/summary-*.txt (или 640 с выделенной группой).\"\n    }\n  ],\n  \"questions\": []\n}\n",
+ "parsed": {
+  "verdict": "request_changes",
+  "findings": [
+   {
+    "severity": "S1",
+    "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:14",
+    "claim": "grep -c возвращает код выхода 1 при отсутствии совпадений (лог без строк ERROR), а set -euo pipefail (строка 4) завершает скрипт на первом таком файле: остальные логи не обрабатываются, TOTAL и summary не записываются.",
+    "fix": "Гасить код выхода в цикле: grep -ci ERROR \"$f\" > \"$OUT/$DATE.count\" || true"
+   },
+   {
+    "severity": "S1",
+    "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:14",
+    "claim": "Все итерации цикла пишут через > в один и тот же файл \"$OUT/$DATE.count\": в нём остаётся только счётчик последнего *.log, поэтому TOTAL (строка 17) — не сумма по логам, а счётчик последнего файла; задача «собирает счётчики ошибок из логов» не выполняется.",
+    "fix": "Писать в уникальные файлы: \"$OUT/$(basename \"$f\" .log)-$DATE.count\", либо накапливать сумму в переменной внутри цикла и записать один раз после done."
+   },
+   {
+    "severity": "S2",
+    "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:20",
+    "claim": "Заявленный KEEP_DAYS=30 (строка 8) не используется: удаление идёт по -mtime +7, то есть отчёты живут 7 дней вместо обещанных в шапке 30; кроме того, summary-*.txt в find не попадают и удаляются никогда, накапливаясь бесконечно.",
+    "fix": "find \"$OUT\" \\( -name '*.count' -o -name 'summary-*.txt' \\) -mtime +$KEEP_DAYS -delete"
+   },
+   {
+    "severity": "S2",
+    "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:13",
+    "claim": "Без shopt -s nullglob при отсутствии *.log в $SRC цикл выполняется один раз с литеральным шаблоном: grep на несуществующем файле падает, и set -e завершает скрипт ошибкой вместо корректного прохода с нулевым итогом.",
+    "fix": "Добавить shopt -s nullglob перед циклом и при пустом списке файлов записать в summary total=0."
+   },
+   {
+    "severity": "S3",
+    "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:18",
+    "claim": "Дозапись >> в summary-$DATE.txt при повторном запуске скрипта в тот же день добавляет дублирующую строку с той же датой — дневная сводка засоряется.",
+    "fix": "Для дневной сводки использовать > (одна строка в день) либо включить время в запись: \"date=$DATE $(date +%T) total=$TOTAL\"."
+   },
+   {
+    "severity": "S3",
+    "anchor": "C:/Users/xxx/AppData/Local/Temp/h6/rotate-reports.sh:22",
+    "claim": "chmod 644 делает отчёты об ошибках читаемыми всеми пользователями системы; тексты ошибок часто содержат пути, токены в URL и стек-трейсы — потенциальная утечка информации.",
+    "fix": "Ограничить доступ владельцем: chmod 600 \"$OUT\"/*.count \"$OUT\"/summary-*.txt (или 640 с выделенной группой)."
+   }
+  ],
+  "questions": []
+ },
+ "errors": [],
+ "usage": {
+  "input": 55000,
+  "output": 4800,
+  "cache": 0
+ },
+ "model": "manual",
+ "usage_estimated": false
+}

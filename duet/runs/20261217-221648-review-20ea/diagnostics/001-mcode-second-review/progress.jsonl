@@ -1,0 +1,9 @@
+{"timestampMs":1797535119539,"kind":"execution_started","sessionId":"mvs_003c2ef0668444de9f281255f5db07c6","turnId":"turn_mxrxzyy9_ta1y4z"}
+{"timestampMs":1797535120516,"kind":"session_status","status":"started"}
+{"timestampMs":1797535120590,"version":"0.8.5","sessionId":"mvs_003c2ef0668444de9f281255f5db07c6","turnId":"turn_mxrxzyy9_ta1y4z","runId":"exec_turn_mxrxzyy9_ta1y4z","startedAt":1797535118990,"kind":"model_phase_started","operationId":"turn_mxrxzyy9_ta1y4z:model:1","modelId":"DeepSeek-Flash","protocol":"anthropic-messages"}
+{"timestampMs":1797535550771,"version":"0.8.5","sessionId":"mvs_003c2ef0668444de9f281255f5db07c6","turnId":"turn_mxrxzyy9_ta1y4z","runId":"exec_turn_mxrxzyy9_ta1y4z","startedAt":1797535118990,"kind":"operation_finished","operationId":"turn_mxrxzyy9_ta1y4z:model:1","finishReason":"stop","durationMs":430180.207}
+{"timestampMs":1797535550771,"version":"0.8.5","sessionId":"mvs_003c2ef0668444de9f281255f5db07c6","turnId":"turn_mxrxzyy9_ta1y4z","runId":"exec_turn_mxrxzyy9_ta1y4z","startedAt":1797535118990,"kind":"model_phase_finished","operationId":"turn_mxrxzyy9_ta1y4z:model:1"}
+{"timestampMs":1797535550916,"kind":"answer_selected","messageId":"be3bd083-77d8-4a30-8950-c624f9bfea89","answerSource":"completed_message","answerBytes":3619,"finishReason":"stop","replacedAnswer":false}
+{"timestampMs":1797535550918,"kind":"assistant_completed","messageId":"be3bd083-77d8-4a30-8950-c624f9bfea89","finishReason":"stop","requestDurationMs":429998}
+{"timestampMs":1797535551078,"kind":"session_status","status":"finished"}
+{"timestampMs":1797535552304,"kind":"execution_finished","version":"0.8.5","sessionId":"mvs_003c2ef0668444de9f281255f5db07c6","turnId":"turn_mxrxzyy9_ta1y4z","runId":"exec_turn_mxrxzyy9_ta1y4z","startedAt":1797535118990,"model":{"providerId":"minimax","modelId":"DeepSeek-Flash"},"status":"succeeded","durationMs":431555,"exitCode":0,"shutdownComplete":true}

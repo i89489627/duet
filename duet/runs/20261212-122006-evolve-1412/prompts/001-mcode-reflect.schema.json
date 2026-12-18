@@ -1,0 +1,39 @@
+{
+ "type": "object",
+ "required": [
+  "diagnosis",
+  "lessons",
+  "candidate",
+  "expected"
+ ],
+ "properties": {
+  "diagnosis": {
+   "type": "string"
+  },
+  "lessons": {
+   "type": "array",
+   "maxItems": 12,
+   "items": {
+    "type": "object",
+    "required": [
+     "text",
+     "evidence"
+    ],
+    "properties": {
+     "text": {
+      "type": "string"
+     },
+     "evidence": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "candidate": {
+   "type": "string"
+  },
+  "expected": {
+   "type": "string"
+  }
+ }
+}

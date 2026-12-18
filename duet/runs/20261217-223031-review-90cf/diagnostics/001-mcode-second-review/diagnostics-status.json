@@ -1,0 +1,16 @@
+{
+  "version": "0.8.5",
+  "runId": "exec_turn_mxryi3on_cpxle7",
+  "sessionId": "mvs_f8f69f9181db453bae469bab64bf3afd",
+  "turnId": "turn_mxryi3on_cpxle7",
+  "modelSteps": 1,
+  "toolCalls": 0,
+  "lastActivityAt": 1797536752467,
+  "droppedOperations": 0,
+  "unfinishedOperations": [],
+  "exitCode": 0,
+  "shutdownComplete": true,
+  "recoveryReady": false,
+  "diagnosticsComplete": true,
+  "droppedEventCount": 0
+}

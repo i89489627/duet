@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "version": "0.8.5",
+  "sessionId": "mvs_003c2ef0668444de9f281255f5db07c6",
+  "turnId": "turn_mxrxzyy9_ta1y4z",
+  "runId": "exec_turn_mxrxzyy9_ta1y4z",
+  "startedAt": 1797535118990,
+  "model": {
+    "providerId": "minimax",
+    "modelId": "DeepSeek-Flash"
+  },
+  "status": "succeeded",
+  "durationMs": 431555,
+  "endedAt": 1797535552304,
+  "shutdownComplete": true,
+  "exitCode": 0
+}

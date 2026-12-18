@@ -1,0 +1,16 @@
+{
+  "version": "0.8.5",
+  "runId": "exec_turn_mxozq0cr_wjyvrs",
+  "sessionId": "mvs_50e6cd3ec2b6440da56cab2a1d562a29",
+  "turnId": "turn_mxozq0cr_wjyvrs",
+  "modelSteps": 1,
+  "toolCalls": 0,
+  "lastActivityAt": 1797356684451,
+  "droppedOperations": 0,
+  "unfinishedOperations": [],
+  "exitCode": 0,
+  "shutdownComplete": true,
+  "recoveryReady": false,
+  "diagnosticsComplete": true,
+  "droppedEventCount": 0
+}

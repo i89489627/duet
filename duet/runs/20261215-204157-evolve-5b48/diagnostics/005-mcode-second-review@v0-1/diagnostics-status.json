@@ -1,0 +1,16 @@
+{
+  "version": "0.8.5",
+  "runId": "exec_turn_mxp04msz_05l192",
+  "sessionId": "mvs_d352774741bc46f599414249f78052c2",
+  "turnId": "turn_mxp04msz_05l192",
+  "modelSteps": 5,
+  "toolCalls": 18,
+  "lastActivityAt": 1797357660516,
+  "droppedOperations": 0,
+  "unfinishedOperations": [],
+  "exitCode": 0,
+  "shutdownComplete": true,
+  "recoveryReady": false,
+  "diagnosticsComplete": true,
+  "droppedEventCount": 0
+}

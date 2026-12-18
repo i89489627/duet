@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "version": "0.8.5",
+  "sessionId": "mvs_f8f69f9181db453bae469bab64bf3afd",
+  "turnId": "turn_mxryi3on_cpxle7",
+  "runId": "exec_turn_mxryi3on_cpxle7",
+  "startedAt": 1797535964804,
+  "model": {
+    "providerId": "minimax",
+    "modelId": "MiniMax-M4"
+  },
+  "status": "succeeded",
+  "durationMs": 787461,
+  "endedAt": 1797536754077,
+  "shutdownComplete": true,
+  "exitCode": 0
+}

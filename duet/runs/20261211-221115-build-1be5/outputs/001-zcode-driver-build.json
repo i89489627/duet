@@ -1,0 +1,21 @@
+{
+ "sig": "2b44ac6c5087",
+ "stamp": null,
+ "run": "20261211-221115-build-1be5",
+ "seat": "zcode",
+ "role": "driver-build",
+ "model_cfg": null,
+ "raw": "{\"summary\": \"Создан cleanup.sh: два аргумента, find -mtime по *.tmp, код 1 при отсутствии каталога или неверном числе аргументов, 0 в обычном случае.\", \"open_questions\": []}",
+ "parsed": {
+  "summary": "Создан cleanup.sh: два аргумента, find -mtime по *.tmp, код 1 при отсутствии каталога или неверном числе аргументов, 0 в обычном случае.",
+  "open_questions": []
+ },
+ "errors": [],
+ "usage": {
+  "input": 731,
+  "output": 60,
+  "cache": 0
+ },
+ "model": "manual",
+ "usage_estimated": true
+}

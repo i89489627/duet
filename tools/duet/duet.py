@@ -28,6 +28,7 @@
               таблица оценок: счёт кандидатов роли по подсаженным дефектам и фронт Парето;
               настоящие ревью (сплит real) — отдельной таблицей
   score       --run DIR --recheck [--write]  вердикт запуска evolve на сохранённых ответах, без вызовов
+  apply       --candidate vN [--yes]           перенос принятого кандидата роли в duet/roles (владелец или уполномоченный)
   gc          [--yes] [--purge]          уборка worktree/веток завершённых запусков
 
 Режимы CLI места на один запуск — spec.seat_flags (плейсхолдер {flags} команды места);
@@ -1630,9 +1631,11 @@ def spec_problem(spec, cfg):
         problems += [f"checks[{i}].{k}: неизвестный ключ — дирижёр его не читает" for k in sorted(set(c) - CHECK_KEYS)]
         for k in ("id", "cmd"):
             value = c.get(k)
-            listed = (k == "cmd" and isinstance(value, list) and all(isinstance(x, str) and x.strip() for x in value)
-                      and "".join(value).strip())  # список команд: каждая часть — непустая строка, и вместе непусто
-            if not ((isinstance(value, str) and value.strip()) or listed):
+            if k == "cmd" and isinstance(value, list):  # список команд: каждая часть — непустая строка, и вместе непусто
+                listed = all(isinstance(x, str) and x.strip() for x in value) and "".join(value).strip()
+                if not listed:
+                    problems.append(f"checks[{i}].{k}: непустой список непустых строк")
+            elif not (isinstance(value, str) and value.strip()):
                 problems.append(f"checks[{i}].{k}: непустая строка")
     if spec.get("risk") is not None and spec["risk"] not in RISKS:
         problems.append(f"risk: T1, T2 или T3 — получено {spec['risk']!r}")
