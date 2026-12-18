@@ -1,1 +1,4 @@
 .zcode/
+.m4sb/
+__pycache__/
+*.pyc

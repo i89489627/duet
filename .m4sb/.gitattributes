@@ -1,2 +1,0 @@
-# Хуки git запускаются sh: концы строк CRLF ломают строку "#!/bin/sh" в Windows-Checkout.
-tools/duet/hooks/* text eol=lf
