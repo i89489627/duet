@@ -14,13 +14,15 @@
     "Весь материал в промпте; инструментами не пользоваться: поиски в дереве съедают лимит шагов, веб не нужен",
     "Мнение другого места ты не видишь и не должен его угадывать"
   ],
-  "context_files": ["duet/specs/RES-HARNESS-question.md"],
+  "context_files": [
+    "duet/specs/RES-HARNESS-question.md"
+  ],
   "seats": {
     "A": "zcode",
     "B": "mcode"
   },
   "seat_models": {
-    "mcode": "minimax/DeepSeek-Flash"
+    "mcode": "minimax/MiniMax-M4"
   },
   "risk": "T1",
   "budget": {
