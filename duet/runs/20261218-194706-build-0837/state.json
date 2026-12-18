@@ -1,0 +1,16 @@
+{
+ "argv": [
+  "build",
+  "--spec",
+  "duet/specs/CAL-FA.json",
+  "--driver",
+  "mcode",
+  "--task",
+  "duet/specs/RES-HARNESS-question.md",
+  "--fix-cap",
+  "2",
+  "--dry-run"
+ ],
+ "started": 1797612426.186717,
+ "dry": true
+}

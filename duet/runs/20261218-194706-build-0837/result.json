@@ -1,0 +1,12 @@
+{
+ "status": "dry_run",
+ "attempts": 1,
+ "worktree": "C:\\Users\\xxx\\Projects\\duet-wt\\mcode\\20261218-194706-build-0837",
+ "branch": "duet-run/20261218-194706-build-0837/mcode",
+ "changed": null,
+ "checks_tampered": [],
+ "dry_note": "сборка в dry-run — одна попытка исполнителя; ходы починки (до fix_cap) не оценены",
+ "summary": "(dry-run заглушка 1)",
+ "turns": 1,
+ "stop": "completed"
+}
