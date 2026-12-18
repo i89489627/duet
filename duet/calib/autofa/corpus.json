@@ -1,0 +1,165 @@
+{
+ "declared": "2026-12-18, до прогона детекторов (CAL-FA, порог 15%)",
+ "runs": [
+  {
+   "run": "20261211-221011-review-8f99",
+   "status": "approve"
+  },
+  {
+   "run": "20261211-221105-build-c20a",
+   "status": "no_changes"
+  },
+  {
+   "run": "20261211-221113-build-cc47",
+   "status": "done"
+  },
+  {
+   "run": "20261211-221115-build-1be5",
+   "status": "done"
+  },
+  {
+   "run": "20261211-223743-review-8da4",
+   "status": "rework"
+  },
+  {
+   "run": "20261211-231703-second-e911",
+   "status": "done"
+  },
+  {
+   "run": "20261211-234340-review-ef74",
+   "status": "rework"
+  },
+  {
+   "run": "20261212-054822-review-7b72",
+   "status": "approve"
+  },
+  {
+   "run": "20261212-054823-review-8dfe",
+   "status": "approve"
+  },
+  {
+   "run": "20261212-055332-review-395f",
+   "status": "approve"
+  },
+  {
+   "run": "20261212-055437-review-d3c2",
+   "status": "approve"
+  },
+  {
+   "run": "20261212-071444-second-6472",
+   "status": "done"
+  },
+  {
+   "run": "20261212-122006-evolve-1412",
+   "status": "rejected"
+  },
+  {
+   "run": "20261212-123625-evolve-deea",
+   "status": "rejected"
+  },
+  {
+   "run": "20261212-124455-evolve-9d4f",
+   "status": "rejected"
+  },
+  {
+   "run": "20261212-125859-second-e156",
+   "status": "done"
+  },
+  {
+   "run": "20261212-134537-review-86c6",
+   "status": "rework"
+  },
+  {
+   "run": "20261212-201814-review-7dc1",
+   "status": "rework"
+  },
+  {
+   "run": "20261213-073040-second-fbc6",
+   "status": "done"
+  },
+  {
+   "run": "20261213-154604-review-31a1",
+   "status": "rework"
+  },
+  {
+   "run": "20261215-051237-review-791e",
+   "status": "rework"
+  },
+  {
+   "run": "20261215-092321-second-cd2c",
+   "status": "done"
+  },
+  {
+   "run": "20261215-203042-evolve-8436",
+   "status": "rejected"
+  },
+  {
+   "run": "20261216-202926-review-8781",
+   "status": "rework"
+  },
+  {
+   "run": "20261216-203449-review-7903",
+   "status": "approve"
+  },
+  {
+   "run": "20261216-205408-review-2cce",
+   "status": "rework"
+  },
+  {
+   "run": "20261216-210203-review-b417",
+   "status": "rework"
+  },
+  {
+   "run": "20261216-212000-review-126d",
+   "status": "approve"
+  },
+  {
+   "run": "20261217-211823-review-26ed",
+   "status": "rework"
+  },
+  {
+   "run": "20261217-221648-review-20ea",
+   "status": "rework"
+  },
+  {
+   "run": "20261217-223031-review-90cf",
+   "status": "rework"
+  },
+  {
+   "run": "20261217-225306-build-15bb",
+   "status": "checks_tampered"
+  },
+  {
+   "run": "20261217-235115-review-8d75",
+   "status": "rework"
+  },
+  {
+   "run": "20261217-235907-second-85aa",
+   "status": "done"
+  },
+  {
+   "run": "20261218-000138-second-0e83",
+   "status": "done"
+  },
+  {
+   "run": "20261218-000433-second-4626",
+   "status": "done"
+  },
+  {
+   "run": "20261218-065731-second-522a",
+   "status": "done"
+  },
+  {
+   "run": "20261218-070059-second-2f16",
+   "status": "done"
+  },
+  {
+   "run": "20261218-200417-second-20ba",
+   "status": "done"
+  },
+  {
+   "run": "20261218-201042-second-4abe",
+   "status": "done"
+  }
+ ]
+}
