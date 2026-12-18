@@ -1,0 +1,16 @@
+{
+  "version": "0.8.5",
+  "runId": "exec_turn_mxta75q1_uif87w",
+  "sessionId": "mvs_0edc10455faa427682a637953905cafd",
+  "turnId": "turn_mxta75q1_uif87w",
+  "modelSteps": 1,
+  "toolCalls": 0,
+  "lastActivityAt": 1797616109013,
+  "droppedOperations": 0,
+  "unfinishedOperations": [],
+  "exitCode": 0,
+  "shutdownComplete": true,
+  "recoveryReady": false,
+  "diagnosticsComplete": true,
+  "droppedEventCount": 0
+}

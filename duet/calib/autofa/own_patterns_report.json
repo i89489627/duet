@@ -1,0 +1,170 @@
+{
+ "declared": "паттерны классов отказов duet, линия г′ D-015; INFERRED до подтверждения человеком",
+ "scanned_runs": 40,
+ "patterns": [
+  "awaiting_manual_stall",
+  "budget_stop",
+  "checks_tampered",
+  "conductor_error",
+  "findings_without_anchor",
+  "no_changes",
+  "seat_failed_invalid",
+  "seat_timeout",
+  "unverified_done"
+ ],
+ "findings": [
+  {
+   "run": "20261211-221011-review-8f99",
+   "class": "findings_without_anchor",
+   "inferred": true
+  },
+  {
+   "run": "20261211-221011-review-8f99",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261211-221105-build-c20a",
+   "class": "no_changes",
+   "inferred": true
+  },
+  {
+   "run": "20261211-223743-review-8da4",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261211-234340-review-ef74",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261212-054822-review-7b72",
+   "class": "findings_without_anchor",
+   "inferred": true
+  },
+  {
+   "run": "20261212-054822-review-7b72",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261212-054823-review-8dfe",
+   "class": "findings_without_anchor",
+   "inferred": true
+  },
+  {
+   "run": "20261212-054823-review-8dfe",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261212-055332-review-395f",
+   "class": "findings_without_anchor",
+   "inferred": true
+  },
+  {
+   "run": "20261212-055332-review-395f",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261212-055437-review-d3c2",
+   "class": "findings_without_anchor",
+   "inferred": true
+  },
+  {
+   "run": "20261212-055437-review-d3c2",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261212-134537-review-86c6",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261212-201814-review-7dc1",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261213-154604-review-31a1",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261215-051237-review-791e",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261216-202926-review-8781",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261216-203449-review-7903",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261216-210203-review-b417",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261216-212000-review-126d",
+   "class": "findings_without_anchor",
+   "inferred": true
+  },
+  {
+   "run": "20261216-212000-review-126d",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261217-211823-review-26ed",
+   "class": "seat_failed_invalid",
+   "inferred": true
+  },
+  {
+   "run": "20261217-211823-review-26ed",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261217-221648-review-20ea",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261217-223031-review-90cf",
+   "class": "unverified_done",
+   "inferred": true
+  },
+  {
+   "run": "20261217-225306-build-15bb",
+   "class": "seat_timeout",
+   "inferred": true
+  },
+  {
+   "run": "20261217-225306-build-15bb",
+   "class": "checks_tampered",
+   "inferred": true
+  },
+  {
+   "run": "20261217-235115-review-8d75",
+   "class": "unverified_done",
+   "inferred": true
+  }
+ ],
+ "counts": {
+  "findings_without_anchor": 6,
+  "unverified_done": 19,
+  "no_changes": 1,
+  "seat_failed_invalid": 1,
+  "seat_timeout": 1,
+  "checks_tampered": 1
+ }
+}

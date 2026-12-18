@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "version": "0.8.5",
+  "sessionId": "mvs_0edc10455faa427682a637953905cafd",
+  "turnId": "turn_mxta75q1_uif87w",
+  "runId": "exec_turn_mxta75q1_uif87w",
+  "startedAt": 1797616075948,
+  "model": {
+    "providerId": "minimax",
+    "modelId": "DeepSeek-Flash",
+    "variant": "thinking",
+    "providerSource": "provider",
+    "providerKind": "minimax-managed"
+  },
+  "status": "succeeded",
+  "durationMs": 32733,
+  "endedAt": 1797616110322,
+  "shutdownComplete": true,
+  "exitCode": 0
+}
