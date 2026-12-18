@@ -29,7 +29,7 @@
     "B": "mcode"
   },
   "seat_models": {
-    "mcode": "minimax/DeepSeek-Flash"
+    "mcode": "minimax/MiniMax-M4"
   },
   "risk": "T1",
   "budget": {
